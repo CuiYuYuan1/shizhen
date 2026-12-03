@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { evalPopup, until } from './support/toolbar.mjs';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, rm, mkdir, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:https';
@@ -20,6 +21,12 @@ const player = (n, withSrc) => '<video controls muted loop width="256" height="1
   '" poster="' + media[n-1].media_url_https + '"' + (withSrc ? ' src="' + media[n-1].video_info.variants[0].url + '"' : '') + '></video>';
 const article = '<!doctype html><meta charset="utf-8"><title>两段视频</title><article><a href="/demo/status/123"><time>12:00</time></a>' +
   player(1, true) + player(2, false) + '</article>';
+const photoPost = 'https://x.com/example/status/4321';
+const photoBase = 'https://pbs.twimg.com/media/sample';
+const photos = [1,2].map(n=>({type:'photo',media_url_https:photoBase+n+'.jpg'}));
+const gallery = '<article><a href="/example/status/4321"><time>Today</time></a>' + photos.map((_,i)=>
+  '<figure><a href="/example/status/4321/photo/'+(i+1)+'"><div data-testid="tweetPhoto">'+
+  '<img width="180" height="120" src="'+photoBase+(i+1)+'?format=jpg&amp;name=small"></div></a></figure>').join('')+'</article>';
 let context, server, metadataReads = 0;
 let rejectSecondDownload = false;
 let duringMediaRead;
@@ -36,6 +43,8 @@ try {
   execFileSync('openssl', ['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=localhost',
     '-keyout',join(dir,'key.pem'),'-out',join(dir,'cert.pem')], {stdio:'ignore'});
   const clips = await Promise.all([1,2].map(n => readFile(join(dir,n + '.mp4'))));
+  const photo = execFileSync('ffmpeg',['-nostdin','-v','error','-f','lavfi','-i','color=s=180x120','-frames:v','1','-f','image2pipe','-c:v','mjpeg','-']);
+  let originalPhotoReads = 0;
   const workbook = await readFile(new URL('./fixtures/budget.xlsx',import.meta.url));
   execFileSync('ffmpeg',['-nostdin','-v','error','-f','lavfi','-i','sine=frequency=440:duration=2',join(dir,'lecture.wav')]);
   const wave = await readFile(join(dir,'lecture.wav'));
@@ -83,13 +92,21 @@ try {
       res.setHeader('Content-Disposition',"attachment; filename*=UTF-8''" + encodeURIComponent('项目预算.xlsx'));
       res.setHeader('Access-Control-Expose-Headers','Content-Disposition');
       res.end(req.method === 'HEAD' ? undefined : workbook);
+    } else if (path === '/example/status/4321') {
+      res.setHeader('Content-Type','text/html; charset=utf-8');
+      res.end(gallery);
+    } else if (path.startsWith('/media/sample')) {
+      if (new URL(req.url,'https://localhost').searchParams.get('name') === 'orig') originalPhotoReads++;
+      res.setHeader('Content-Type','image/jpeg');
+      res.end(photo);
     } else if (path === '/home' || path === '/forum') {
       res.setHeader('Content-Type','text/html; charset=utf-8');
       res.end(article);
     } else if (path === '/tweet-result') {
-      metadataReads++;
       res.setHeader('Content-Type','application/json');
       const postId = new URL(req.url,'https://localhost').searchParams.get('id');
+      if (postId === '4321') return res.end(JSON.stringify({id_str:postId,mediaDetails:photos}));
+      metadataReads++;
       const post = postId === '456' ? {id_str:'456',mediaDetails:[media[0]],quoted_tweet:{id_str:'789',mediaDetails:[media[2]]}} :
         {id_str:'123',mediaDetails:media.slice(0,2)};
       res.end(JSON.stringify(post));
@@ -131,10 +148,32 @@ try {
   const cdp = await context.browser().newBrowserCDPSession();
   const {id} = await cdp.send('Extensions.loadUnpacked',{path:extension});
   const tab = context.pages()[0];
-  await tab.goto('https://x.com/home');
+  await tab.goto(photoPost);
   const {targetInfos} = await cdp.send('Target.getTargets',{filter:[{type:'tab',exclude:false},{exclude:true}]});
   const target = targetInfos.find(t => t.url === tab.url());
   await cdp.send('Browser.setDownloadBehavior',{browserContextId:target.browserContextId,behavior:'default'});
+  const popupURL = 'chrome-extension://' + id + '/popup.html';
+  await tab.locator('figure').first().getByRole('button',{name:'下载这张图片',exact:true}).click();
+  await tab.locator('figure').first().getByRole('button',{name:'显示文件',exact:true}).waitFor();
+  await cdp.send('Extensions.triggerAction',{id,targetId:target.targetId});
+  const photoPopup = await until(async () => (await cdp.send('Target.getTargets')).targetInfos.find(t=>t.url===popupURL),'X photo popup');
+  const photoSession = await cdp.send('Target.attachToTarget',{targetId:photoPopup.targetId,flatten:false});
+  const rowButtons = () => evalPopup(cdp,photoSession.sessionId,
+    `Array.from(document.querySelectorAll('#items li'), row => Array.from(row.querySelectorAll('button:not([hidden])'), b => b.textContent))`);
+  await until(async () => (await rowButtons()).length===2,'both X attachments');
+  await until(async () => (await rowButtons())[0][0]==='显示文件','saved X photo already shows its file before any toolbar click');
+  assert.deepEqual(await rowButtons(),[['显示文件','重新下载'],['下载']]);
+  assert.equal(originalPhotoReads,1,'recognizing both photos must not re-download the original');
+  const worker = context.serviceWorkers().find(w => w.url().startsWith('chrome-extension://' + id + '/'));
+  await worker.evaluate(async () => {
+    const [file] = await chrome.downloads.search({state:'complete'});
+    await chrome.downloads.erase({id:file.id});
+  });
+  await until(async () => (await rowButtons())[0][0]==='下载','erased X photo is offered for download again');
+  assert.deepEqual(await rowButtons(),[['下载'],['下载']]);
+  await cdp.send('Target.closeTarget',{targetId:photoPopup.targetId});
+  console.log('X gallery: saved and unsaved attachments showed the correct actions on opening the toolbar, then updated on removal.');
+  await tab.goto('https://x.com/home');
   const button = tab.getByRole('button',{name:'下载这个视频',exact:true});
   await button.first().waitFor();
   assert.equal(await button.count(),1);
@@ -156,7 +195,6 @@ try {
   await tab.getByRole('button',{name:'显示文件',exact:true}).waitFor();
   assert.equal(await tab.locator('video').nth(1).evaluate(v => v.paused), false);
   assert.equal(tab.url(),'https://x.com/demo/status/123?ref=timeline#video');
-  const worker = context.serviceWorkers().find(w => w.url().startsWith('chrome-extension://' + id + '/'));
   const {tabs, records} = await worker.evaluate(async () => ({
     tabs:await chrome.tabs.query({}), records:await chrome.downloads.search({state:'complete'})
   }));
@@ -197,7 +235,7 @@ try {
   assert.equal(await worker.evaluate(async () => (await chrome.tabs.query({})).length),1);
   // Feed virtualization can leave the same video element on screen under a different parent post.
   duringMediaRead = () => tab.locator('#quoted-post > a').evaluate(a => { a.href = '/someone/status/900'; });
-  await tab.locator('#quoted-post').getByRole('button',{name:'再存一份'}).click();
+  await tab.locator('#quoted-post').getByRole('button',{name:'重新下载',exact:true}).click();
   await quoteButton.waitFor();
   assert.equal(await tab.getByRole('button',{name:'显示文件',exact:true}).count(),0);
   assert.equal(await worker.evaluate(async () => (await chrome.downloads.search({state:'complete'})).length),3);
@@ -207,7 +245,6 @@ try {
   await tab.waitForFunction(() => document.querySelector('video').readyState >= 2);
   assert.equal(await button.count(),0);
   await cdp.send('Extensions.triggerAction',{id,targetId:target.targetId});
-  const popupURL = 'chrome-extension://' + id + '/popup.html';
   const popupCDP = await context.newCDPSession(tab);
   const deadline = Date.now() + 10000;
   let popup;
@@ -301,12 +338,14 @@ try {
   assert.equal(basename(savedFile),'项目预算.xlsx');
   assert.deepEqual(await readFile(savedFile),workbook);
   console.log('A pasted extensionless link preserved its UTF-8 Excel filename and original bytes.');
+  const showWorkbook = pastePage.getByRole('button',{name:'在文件夹中显示 项目预算.xlsx',exact:true});
+  await showWorkbook.waitFor();
+  assert.equal(await fileButton.count(),0,'an open resource list updates when the task finishes');
   await pastePage.getByRole('button',{name:'识别',exact:true}).click();
-  await pastePage.getByRole('button',{name:'下载 项目预算.xlsx',exact:true}).click();
-  await pastePage.getByRole('button',{name:'在文件夹中显示 项目预算.xlsx',exact:true}).waitFor();
+  await showWorkbook.waitFor();
   assert.deepEqual(attachmentRequests,['HEAD','GET','HEAD']);
   assert.equal((await completed()).length,beforeFiles+7);
-  const [copyTask] = await Promise.all([context.waitForEvent('page'),pastePage.getByRole('button',{name:'再存一份',exact:true}).click()]);
+  const [copyTask] = await Promise.all([context.waitForEvent('page'),pastePage.getByRole('button',{name:'重新下载',exact:true}).click()]);
   await copyTask.locator('#reveal').waitFor();
   assert.deepEqual(attachmentRequests,['HEAD','GET','HEAD','GET']);
   const [copy] = await completed();
@@ -332,6 +371,9 @@ try {
   await pastePage.getByRole('button',{name:'确认清空',exact:true}).click();
   await pastePage.getByText('还没有保存记录。',{exact:false}).waitFor();
   assert.equal(await rows.count(),0);
+  await pastePage.getByRole('button',{name:'本页资源',exact:true}).click();
+  await fileButton.waitFor();
+  assert.equal(await pastePage.getByRole('button',{name:'重新下载',exact:true}).count(),0);
   assert.deepEqual(await readFile(savedFile),workbook);
   assert.equal((await completed()).length,beforeFiles+7);
   console.log('A repeated inline save reused the local PDF; recent saves showed files from both entry points, safe source links and a cancellable clear that preserved the files.');

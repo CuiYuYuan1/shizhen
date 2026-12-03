@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { evalPopup, until } from './support/toolbar.mjs';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, writeFile, rm, mkdir } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -34,39 +35,9 @@ const pageHTML = '<!doctype html><meta charset=utf-8><title>测试帖子</title>
   [...Object.keys(documents),'blocked.pdf'].map(name => '<a href="' + fileURL(name) + '">' + name + '</a>').join('') + '</article>';
 const files = { ...documents, 'blocked.pdf':'text/html', 'song.mp3':'audio/mpeg',
   'photo.jpg':'image/jpeg', 'art.png':'image/png', 'clip.mp4':'video/mp4', 'visual.m4s':'video/mp4', 'sound.m4s':'audio/mp4' };
-const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 function ff(...args) {
   execFileSync('ffmpeg', ['-nostdin','-loglevel','error','-y',...args], {cwd:dir});
 }
-async function until(check, description) {
-  const deadline = Date.now() + 30_000;
-  while (Date.now() < deadline) {
-    const value = await check();
-    if (value) return value;
-    await delay(100);
-  }
-  throw Error('Timed out: ' + description);
-}
-// A toolbar action popup is a DevTools page target but not a browser tab exposed by Playwright.
-function evalPopup(cdp, sessionId, expression) {
-  return new Promise((resolve, reject) => {
-    function remove() { clearTimeout(timer); cdp.off('Target.receivedMessageFromTarget', onResult); }
-    function onResult(msg) {
-      if (msg.sessionId !== sessionId) return;
-      const data = JSON.parse(msg.message);
-      if (data.id !== 1) return;
-      remove();
-      if (data.error || data.result.exceptionDetails) reject(Error(JSON.stringify(data.error || data.result.exceptionDetails)));
-      else resolve(data.result.result.value);
-    }
-    const timer = setTimeout(() => { remove(); reject(Error('Popup did not respond')); }, 6000);
-    cdp.on('Target.receivedMessageFromTarget', onResult);
-    cdp.send('Target.sendMessageToTarget', {sessionId, message: JSON.stringify({
-      id:1, method:'Runtime.evaluate', params:{expression,returnByValue:true,userGesture:true}
-    })}).catch(error => { remove(); reject(error); });
-  });
-}
-
 let context;
 try {
   await mkdir(downloads);

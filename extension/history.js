@@ -22,7 +22,7 @@ export function sourceReference(value) {
     {sourceURL:url.origin + '/', sourceKind:'site'};
 }
 
-const recordStore = 'recentDownloads';
+export const recordStore = 'recentDownloads';
 const grantStore = 'inlineRevealGrants';
 const historyLimit = 40;
 
@@ -72,15 +72,25 @@ async function completedFile(downloadId) {
   return file?.state === 'complete' && (!file.byExtensionId || file.byExtensionId === chrome.runtime.id) ? file : null;
 }
 
-export async function findExisting(key, privateMode) {
-  if (privateMode) return null;
+export async function savedDownloads(keys, privateMode) {
+  const saved = new Map();
+  if (privateMode || !keys.length) return saved;
   const records = await readRows(chrome.storage.local, recordStore);
-  for (const record of records) {
-    if (record.key !== key) continue;
-    const file = await completedFile(record.downloadId);
-    if (file && !file.incognito && file.exists) return record.downloadId;
-  }
-  return null;
+  await Promise.all([...new Set(keys)].map(async key => {
+    for (const record of records) {
+      if (record.key !== key) continue;
+      const file = await completedFile(record.downloadId);
+      if (file && !file.incognito && file.exists) {
+        saved.set(key, record.downloadId);
+        break;
+      }
+    }
+  }));
+  return saved;
+}
+
+export async function findExisting(key, privateMode) {
+  return (await savedDownloads([key], privateMode)).get(key) ?? null;
 }
 
 export async function rememberSaved(key, downloadId, sourceURL, privateMode) {

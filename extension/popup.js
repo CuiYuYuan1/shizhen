@@ -1,7 +1,7 @@
 import { scanActiveTab, scanPostLink, startDownload } from './actions.js';
 import { permissionPattern } from './shared.js';
 import { enableInlineSite, inlineSiteID, syncInlineSites } from './inline-sites.js';
-import { listRecent, clearRecent, revealRecent, privateWindow } from './history.js';
+import { assetKey, savedDownloads, recordStore, listRecent, clearRecent, revealRecent, privateWindow } from './history.js';
 
 const refresh = document.querySelector('#refresh');
 const linkForm = document.querySelector('#link-form');
@@ -111,7 +111,7 @@ function details(item) {
   return parts.join(' · ');
 }
 
-function itemRow(item, title, index, sourceURL) {
+function itemRow(item, title, index, sourceURL, key) {
   const row = document.createElement('li');
   row.className = 'media-row';
   const thumb = document.createElement('div');
@@ -141,60 +141,88 @@ function itemRow(item, title, index, sourceURL) {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'download';
-  button.textContent = '下载';
-  button.setAttribute('aria-label', '下载 ' + label);
   const actions = document.createElement('div');
   actions.className = 'save-actions';
   const again = document.createElement('button');
   again.type = 'button';
   again.className = 'text-action';
-  again.textContent = '再存一份';
-  again.hidden = true;
-  let existingID;
+  again.textContent = '重新下载';
+  let existingID = null;
+  let state = '正在检查';
+  function render() {
+    const busy = state === '正在打开' || state === '正在检查' || state === '已建任务';
+    const reveal = !busy && existingID !== null;
+    button.textContent = reveal ? '显示文件' : state;
+    button.setAttribute('aria-label', (reveal ? '在文件夹中显示' : button.textContent) + ' ' + label);
+    button.classList.toggle('reveal', reveal);
+    button.disabled = busy;
+    again.hidden = existingID === null;
+    again.disabled = busy;
+  }
+  function setSaved(id = existingID) {
+    const moveFocus = id === null && document.activeElement === again;
+    if ((id !== existingID || state === '正在检查') && state !== '正在打开') state = '下载';
+    existingID = id;
+    render();
+    if (moveFocus) button.focus();
+  }
   async function download(force) {
     if (button.disabled) return;
+    const previousID = existingID;
     try {
-      button.disabled = true;
-      again.disabled = true;
-      button.textContent = '正在打开';
+      state = '正在打开';
+      render();
       error.hidden = true;
-      if (existingID != null && !force) {
+      if (existingID !== null && !force) {
         await revealRecent(existingID);
+        state = '下载';
         return;
       }
       const result = await startDownload(item, title, sourceURL, force);
       if (result?.existing) {
-        existingID = result.downloadId;
+        state = '下载';
+        setSaved(result.downloadId);
         announcement.textContent = '「' + label + '」已保存，可在文件夹中查看。';
         return;
       }
-      existingID = null;
-      again.hidden = true;
-      button.classList.remove('reveal');
-      button.textContent = '已建任务';
+      state = existingID === previousID ? '已建任务' : '下载';
       announcement.textContent = '已为「' + label + '」打开下载任务。';
     } catch (reason) {
-      button.disabled = false;
-      button.textContent = '重试';
+      state = '重试';
       error.textContent = reason?.message || '下载任务未能启动，请重试。';
       error.hidden = false;
+      if (existingID !== null) void syncSavedRows();
     } finally {
-      if (existingID != null) {
-        button.disabled = again.disabled = again.hidden = false;
-        button.textContent = '显示文件';
-        button.classList.add('reveal');
-        button.setAttribute('aria-label', '在文件夹中显示 ' + label);
-      }
+      render();
     }
   }
   button.addEventListener('click', () => download(false));
   again.addEventListener('click', () => download(true));
   actions.append(button, again);
   row.append(thumb, info, actions);
-  return row;
+  render();
+  return {row, key, setSaved};
 }
 
 let latestScan = 0;
+let currentRows = [];
+let savedLoad = 0;
+async function syncSavedRows() {
+  const request = ++savedLoad;
+  if (!currentRows.length) return;
+  const rows = currentRows;
+  try {
+    const saved = await savedDownloads(rows.map(entry => entry.key), await privateWindow());
+    if (request !== savedLoad || rows !== currentRows) return;
+    for (const entry of rows) entry.setSaved(saved.get(entry.key) ?? null);
+    message.hidden = true;
+  } catch {
+    if (request !== savedLoad || rows !== currentRows) return;
+    for (const entry of rows) entry.setSaved();
+    message.textContent = '暂时无法读取已保存状态，请重新扫描。';
+    message.hidden = false;
+  }
+}
 
 async function scan(url = '') {
   const request = ++latestScan;
@@ -203,6 +231,7 @@ async function scan(url = '') {
   media.setAttribute('aria-busy', 'true');
   source.hidden = count.hidden = hint.hidden = true;
   items.replaceChildren();
+  currentRows = [];
   message.hidden = false;
   message.textContent = url ? '正在识别链接…' : '正在扫描页面…';
   announcement.textContent = '';
@@ -218,13 +247,16 @@ async function scan(url = '') {
     source.hidden = false;
     const found = result.items.filter(item => item && Object.hasOwn(kinds, item.kind) && publicURL(item.url));
     if (found.length) {
-      const rows = document.createDocumentFragment();
-      found.forEach((item, index) => rows.append(itemRow(item, title, index + 1, result.sourceURL)));
-      items.append(rows);
+      const keys = await Promise.all(found.map(item => assetKey(item)));
+      if (request !== latestScan) return;
+      currentRows = found.map((item, index) => itemRow(item, title, index + 1, result.sourceURL, keys[index]));
+      items.append(...currentRows.map(entry => entry.row));
       count.textContent = found.length + ' 项';
       count.hidden = false;
       message.hidden = true;
       announcement.textContent = '找到 ' + found.length + ' 项可下载资源。';
+      await syncSavedRows();
+      if (request !== latestScan) return;
     } else {
       message.textContent = '页面中暂未发现可下载的资源。';
     }
@@ -288,6 +320,7 @@ function recentRow(entry) {
 }
 
 function updateAvailability(downloadId, available) {
+  void syncSavedRows();
   if (recentPanel.hidden) return;
   const row = recentItems.querySelector('[data-download-id="' + downloadId + '"]');
   if (!row) return;
@@ -299,6 +332,9 @@ function updateAvailability(downloadId, available) {
 chrome.downloads.onErased.addListener(id => updateAvailability(id, false));
 chrome.downloads.onChanged.addListener(change => {
   if (change.exists) updateAvailability(change.id, change.exists.current);
+});
+chrome.storage.local.onChanged.addListener(changes => {
+  if (Object.hasOwn(changes, recordStore)) void syncSavedRows();
 });
 
 let recentLoad = 0;

@@ -89,7 +89,7 @@ try {
   await page.evaluate(() => { window.reply = {ok:true,existing:true,revealToken:'fixture-token'}; });
   await dynamic.click();
   const show = action('#new','显示文件');
-  const again = action('#new','再存一份');
+  const again = action('#new','重新下载');
   await show.waitFor();
   await show.press('Enter');
   assert.deepEqual(await page.evaluate(()=>window.requests.at(-1)),{type:'inline-reveal',revealToken:'fixture-token'});

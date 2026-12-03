@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "拾帧 · 帖子媒体下载",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "minimum_chrome_version": "122",
   "description": "保存网页中的图片、视频、音频以及 PDF、Word 和 Excel 附件。",
   "permissions": ["activeTab", "scripting", "downloads", "storage", "offscreen"],

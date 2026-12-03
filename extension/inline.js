@@ -136,9 +136,8 @@
     controls.className = 'controls';
     const again = document.createElement('button');
     again.type = 'button';
-    again.textContent = '再存';
-    again.title = '再存一份';
-    again.setAttribute('aria-label', '再存一份');
+    again.textContent = '重新下载';
+    again.title = '重新下载';
     button.append(icon,label);
     controls.append(button,again);
     root.append(controls,detail);
@@ -169,7 +168,7 @@
           const token = record.revealToken;
           const result = await chrome.runtime.sendMessage({type:'inline-reveal', revealToken:token});
           if (record.revealToken === token) {
-            record.detail.textContent = result?.ok ? '' : (result?.error || '无法定位文件，可点「再存」。');
+            record.detail.textContent = result?.ok ? '' : (result?.error || '无法定位文件，可点「重新下载」。');
           }
           return;
         }
