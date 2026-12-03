@@ -1,0 +1,345 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, readFile, rm, mkdir, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:https';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join, basename } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const dir = await mkdtemp(join(tmpdir(), 'shizhen-inline-'));
+const downloads = join(dir, 'downloads');
+const extension = fileURLToPath(new URL('../extension', import.meta.url));
+const media = [1, 2, 3].map(n => ({
+  type:'video', media_url_https:'https://pbs.twimg.com/ext_tw_video_thumb/' + n + '/poster.jpg',
+  video_info:{variants:[{content_type:'video/mp4', bitrate:1000, url:'https://video.twimg.com/ext_tw_video/' + n + '/vid/clip.mp4'}]}
+}));
+const player = (n, withSrc) => '<video controls muted loop width="256" height="144" title="视频 ' + n +
+  '" poster="' + media[n-1].media_url_https + '"' + (withSrc ? ' src="' + media[n-1].video_info.variants[0].url + '"' : '') + '></video>';
+const article = '<!doctype html><meta charset="utf-8"><title>两段视频</title><article><a href="/demo/status/123"><time>12:00</time></a>' +
+  player(1, true) + player(2, false) + '</article>';
+let context, server, metadataReads = 0;
+let rejectSecondDownload = false;
+let duringMediaRead;
+try {
+  await mkdir(downloads);
+  await mkdir(join(dir,'profile','Default'),{recursive:true});
+  await writeFile(join(dir,'profile','Default','Preferences'), JSON.stringify({
+    download:{default_directory:downloads,prompt_for_download:false}, savefile:{default_directory:downloads}
+  }));
+  for (const [n, size] of [[1, '160x96'], [2, '224x128']]) {
+    execFileSync('ffmpeg', ['-nostdin','-v','error','-f','lavfi','-i','testsrc2=s=' + size + ':r=10','-f','lavfi','-i','sine',
+      '-t','1.4','-c:v','libx264','-pix_fmt','yuv420p','-c:a','aac','-movflags','+faststart',join(dir, n + '.mp4')]);
+  }
+  execFileSync('openssl', ['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=localhost',
+    '-keyout',join(dir,'key.pem'),'-out',join(dir,'cert.pem')], {stdio:'ignore'});
+  const clips = await Promise.all([1,2].map(n => readFile(join(dir,n + '.mp4'))));
+  const workbook = await readFile(new URL('./fixtures/budget.xlsx',import.meta.url));
+  execFileSync('ffmpeg',['-nostdin','-v','error','-f','lavfi','-i','sine=frequency=440:duration=2',join(dir,'lecture.wav')]);
+  const wave = await readFile(join(dir,'lecture.wav'));
+  const files = new Map([
+    ['/lecture.wav',wave], ['/soundtrack.wav',wave], ['/episode-8',wave], ['/attached-budget',workbook],
+    ['/manual.pdf',await readFile(new URL('./fixtures/manual.pdf',import.meta.url))],
+    ['/notes.docx',await readFile(new URL('./fixtures/notes.docx',import.meta.url))],
+    ['/blocked.pdf',Buffer.from('<!doctype html><title>Sign in</title>')]
+  ]);
+  const fileOrigin = 'https://files.example.test';
+  const filePage = 'https://cdn.syndication.twimg.com/resources';
+  const fileHTML = '<!doctype html><meta charset="utf-8"><title>附件测试</title><main><article>' +
+    '<div id="player"><audio controls muted loop preload="metadata"><source src="' + fileOrigin + '/lecture.wav" type="audio/wav"></audio></div>' +
+    '<div id="opaque-player"><audio controls preload="none" src="' + fileOrigin + '/episode-8"></audio></div>' +
+    '<p id="sound"><a href="' + fileOrigin + '/soundtrack.wav">节目原声</a></p>' +
+    '<p id="pdf"><a href="' + fileOrigin + '/manual.pdf">产品手册</a></p>' +
+    '<p id="word"><a href="' + fileOrigin + '/notes.docx">会议记录</a></p>' +
+    '<p id="excel"><a href="' + fileOrigin + '/attached-budget" download="年度预算.xlsx">项目附件</a></p>' +
+    '<p id="ordinary"><a href="/guide">浏览指南</a></p></article></main>';
+  const fileReads = [];
+  const opaqueLink = 'https://files.example.test/asset-7';
+  const attachmentRequests = [];
+  server = createServer({key:await readFile(join(dir,'key.pem')), cert:await readFile(join(dir,'cert.pem'))}, (req, res) => {
+    const path = new URL(req.url, 'https://localhost').pathname;
+    res.setHeader('Access-Control-Allow-Origin','*');
+    res.setHeader('Cache-Control','no-store');
+    if (path === '/resources') {
+      res.setHeader('Content-Type','text/html; charset=utf-8');
+      res.end(fileHTML);
+    } else if (path === '/private.pdf') {
+      res.removeHeader('Access-Control-Allow-Origin');
+      res.setHeader('Content-Type','application/pdf');
+      res.end(files.get('/manual.pdf'));
+    } else if (files.has(path)) {
+      fileReads.push([req.method,path]);
+      res.setHeader('Content-Type',path.endsWith('.wav') ? 'audio/wav' : 'application/octet-stream');
+      if (path === '/episode-8') {
+        res.setHeader('Access-Control-Expose-Headers','Content-Disposition');
+        res.setHeader('Content-Disposition',"attachment; filename*=UTF-8''" + encodeURIComponent('节目原声.wav'));
+      }
+      res.end(req.method==='HEAD' ? undefined : files.get(path));
+    } else if (path === '/asset-7') {
+      attachmentRequests.push(req.method);
+      res.setHeader('Content-Type','application/octet-stream');
+      res.setHeader('Content-Disposition',"attachment; filename*=UTF-8''" + encodeURIComponent('项目预算.xlsx'));
+      res.setHeader('Access-Control-Expose-Headers','Content-Disposition');
+      res.end(req.method === 'HEAD' ? undefined : workbook);
+    } else if (path === '/home' || path === '/forum') {
+      res.setHeader('Content-Type','text/html; charset=utf-8');
+      res.end(article);
+    } else if (path === '/tweet-result') {
+      metadataReads++;
+      res.setHeader('Content-Type','application/json');
+      const postId = new URL(req.url,'https://localhost').searchParams.get('id');
+      const post = postId === '456' ? {id_str:'456',mediaDetails:[media[0]],quoted_tweet:{id_str:'789',mediaDetails:[media[2]]}} :
+        {id_str:'123',mediaDetails:media.slice(0,2)};
+      res.end(JSON.stringify(post));
+    } else if (path === '/timeline-preview') {
+      res.setHeader('Content-Type','video/mp4');
+      res.end(clips[1]);
+    } else if (/^\/ext_tw_video\/[123]\/vid\/clip.mp4$/.test(path)) {
+      // Chromium's video element sends Range; the extension reads the independent source in full.
+      if (rejectSecondDownload && path.includes('/2/') && !req.headers.range) {
+        res.writeHead(503).end();
+        return;
+      }
+      const clip = clips[path.split('/')[2] === '1' ? 0 : 1];
+      res.setHeader('Content-Type','video/mp4');
+      if (!req.headers.range && duringMediaRead) {
+        const changeRoute = duringMediaRead;
+        duringMediaRead = null;
+        changeRoute().then(() => res.end(clip), () => res.writeHead(500).end());
+        return;
+      }
+      res.setHeader('Accept-Ranges','bytes');
+      const range = req.headers.range?.match(/^bytes=(\d+)-(\d*)$/);
+      if (range) {
+        const start = Number(range[1]), end = range[2] ? Math.min(Number(range[2]),clip.length-1) : clip.length-1;
+        if (start > end) return res.writeHead(416).end();
+        res.writeHead(206, {'Content-Range':'bytes ' + start + '-' + end + '/' + clip.length});
+        res.end(clip.subarray(start,end+1));
+      } else res.end(clip);
+    } else res.writeHead(404).end();
+  });
+  await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
+  const hosts = ['x.com','video.twimg.com','pbs.twimg.com','cdn.syndication.twimg.com','files.example.test'];
+  const maps = hosts.map(h => 'MAP ' + h + ' 127.0.0.1:' + server.address().port).join(',');
+  context = await chromium.launchPersistentContext(join(dir,'profile'), {
+    executablePath:process.env.CHROME_BIN || undefined, channel:process.env.CHROME_BIN ? undefined : 'chromium',
+    headless:true, ignoreDefaultArgs:['--disable-extensions'], downloadsPath:downloads,
+    args:['--enable-unsafe-extension-debugging','--no-proxy-server','--ignore-certificate-errors','--host-resolver-rules=' + maps]
+  });
+  const cdp = await context.browser().newBrowserCDPSession();
+  const {id} = await cdp.send('Extensions.loadUnpacked',{path:extension});
+  const tab = context.pages()[0];
+  await tab.goto('https://x.com/home');
+  const {targetInfos} = await cdp.send('Target.getTargets',{filter:[{type:'tab',exclude:false},{exclude:true}]});
+  const target = targetInfos.find(t => t.url === tab.url());
+  await cdp.send('Browser.setDownloadBehavior',{browserContextId:target.browserContextId,behavior:'default'});
+  const button = tab.getByRole('button',{name:'下载这个视频',exact:true});
+  await button.first().waitFor();
+  assert.equal(await button.count(),1);
+  assert.equal(metadataReads,0);
+  await tab.locator('video').nth(1).evaluate((v, url) => { v.src = url; return v.play(); },media[1].video_info.variants[0].url);
+  await button.nth(1).waitFor();
+  // A scripted page click cannot trigger a browser download.
+  await button.nth(1).evaluate(b => b.click());
+  assert.equal(metadataReads,0);
+  await tab.evaluate(() => history.pushState({}, '', '/demo/status/123'));
+  rejectSecondDownload = true;
+  await button.nth(1).click();
+  const retry = tab.getByRole('button',{name:'重试下载',exact:true});
+  await retry.waitFor();
+  assert.match(await retry.getAttribute('title'),/503/);
+  rejectSecondDownload = false;
+  duringMediaRead = () => tab.evaluate(() => history.replaceState({}, '', '/demo/status/123?ref=timeline#video'));
+  await retry.click();
+  await tab.getByRole('button',{name:'显示文件',exact:true}).waitFor();
+  assert.equal(await tab.locator('video').nth(1).evaluate(v => v.paused), false);
+  assert.equal(tab.url(),'https://x.com/demo/status/123?ref=timeline#video');
+  const worker = context.serviceWorkers().find(w => w.url().startsWith('chrome-extension://' + id + '/'));
+  const {tabs, records} = await worker.evaluate(async () => ({
+    tabs:await chrome.tabs.query({}), records:await chrome.downloads.search({state:'complete'})
+  }));
+  assert.equal(tabs.length,1);
+  assert.equal(records.length,1);
+  const file = records[0].filename;
+  assert.match(basename(file),/附件 2.*\.mp4$/);
+  const info = JSON.parse(execFileSync('ffprobe',['-v','error','-show_streams','-of','json',file]));
+  assert.deepEqual(info.streams.map(s=>s.codec_name).sort(),['aac','h264']);
+  assert.equal(info.streams.find(s=>s.codec_type==='video').width,224);
+  if (process.platform==='darwin') {
+    execFileSync('qlmanage',['-t','-s','128','-o',dir,file],{timeout:15000});
+    assert.ok((await readFile(join(dir,basename(file) + '.png'))).length > 100);
+  }
+  assert.equal(metadataReads,2);
+  console.log('Same-document navigation, HTTP 503 retry, tracking/hash changes while saving, and second attachment passed.');
+  const backHome = tab.waitForURL('https://x.com/home');
+  await tab.evaluate(() => history.back());
+  await backHome;
+  const quoteMarkup = '<article id="quoted-post"><a href="/user/status/456"><time>Today</time></a><span>引用</span>' +
+    '<div role="link" tabindex="0"><time>Yesterday</time><div data-testid="videoPlayer">' + player(3,false) + '</div></div></article>';
+  await tab.evaluate(async markup => {
+    document.querySelector('article').remove();
+    document.body.insertAdjacentHTML('beforeend',markup);
+    const v = document.querySelector('video');
+    v.src = URL.createObjectURL(await (await fetch('/timeline-preview')).blob());
+    await v.play();
+  },quoteMarkup);
+  const quoteButton = tab.locator('#quoted-post').getByRole('button',{name:'下载这个视频',exact:true});
+  await quoteButton.click();
+  await tab.getByRole('button',{name:'显示文件',exact:true}).waitFor();
+  const saved = await worker.evaluate(() => chrome.downloads.search({state:'complete',orderBy:['-startTime']}));
+  assert.equal(saved.length,2);
+  assert.match(basename(saved[0].filename),/X 帖子 789 - 附件 1/);
+  const width = execFileSync('ffprobe',['-v','error','-select_streams','v:0','-show_entries','stream=width','-of','csv=p=0',saved[0].filename]).toString().trim();
+  assert.equal(width,'224');
+  assert.equal(tab.url(),'https://x.com/home');
+  assert.equal(await worker.evaluate(async () => (await chrome.tabs.query({})).length),1);
+  // Feed virtualization can leave the same video element on screen under a different parent post.
+  duringMediaRead = () => tab.locator('#quoted-post > a').evaluate(a => { a.href = '/someone/status/900'; });
+  await tab.locator('#quoted-post').getByRole('button',{name:'再存一份'}).click();
+  await quoteButton.waitFor();
+  assert.equal(await tab.getByRole('button',{name:'显示文件',exact:true}).count(),0);
+  assert.equal(await worker.evaluate(async () => (await chrome.downloads.search({state:'complete'})).length),3);
+  console.log('Back to the timeline: a blob video in an anonymous quote saved the quoted attachment, and a recycled card discarded the old result.');
+  // Opening the toolbar enables only the current page until the user chooses to remember this site.
+  await tab.goto('https://cdn.syndication.twimg.com/forum');
+  await tab.waitForFunction(() => document.querySelector('video').readyState >= 2);
+  assert.equal(await button.count(),0);
+  await cdp.send('Extensions.triggerAction',{id,targetId:target.targetId});
+  const popupURL = 'chrome-extension://' + id + '/popup.html';
+  const popupCDP = await context.newCDPSession(tab);
+  const deadline = Date.now() + 10000;
+  let popup;
+  while (!popup && Date.now()<deadline) {
+    popup = (await cdp.send('Target.getTargets')).targetInfos.find(t=>t.url===popupURL);
+    if (!popup) await new Promise(r => setTimeout(r,100));
+  }
+  assert.ok(popup,'toolbar popup opened');
+  await button.first().waitFor({timeout:10000});
+  assert.equal(await worker.evaluate(async () => (await chrome.scripting.getRegisteredContentScripts()).length),0);
+  // Activate the button in Chrome's actual action popup, which is not a normal WebContents tab.
+  const {sessionId} = await popupCDP.send('Target.attachToTarget',{targetId:popup.targetId,flatten:false});
+  await popupCDP.send('Target.sendMessageToTarget',{sessionId,message:JSON.stringify({id:1,method:'Runtime.evaluate',params:{
+    expression:`new Promise(resolve=>{const run=()=>{const b=document.querySelector('#enable-inline');if(!b||b.hidden)return;observer.disconnect();b.click();resolve(true)};const observer=new MutationObserver(run);observer.observe(document,{subtree:true,childList:true,attributes:true});run()})`, userGesture:true
+  }})});
+  await worker.evaluate(async () => {
+    const end = Date.now() + 5000;
+    while (!(await chrome.scripting.getRegisteredContentScripts()).length) {
+      if (Date.now() >= end) throw Error('The site was not registered');
+      await new Promise(resolve => setTimeout(resolve,50));
+    }
+  });
+  await tab.reload();
+  await button.first().waitFor();
+  assert.equal(await button.count(),1);
+  console.log('Toolbar click enabled this page only; explicit site opt-in survived reload without duplicate buttons.');
+  await tab.goto(filePage);
+  const audioButtonName = '下载这个音频', documentButtonName = '下载这个文档';
+  const quickButton = (row,name) => tab.locator(row).getByRole('button',{name,exact:true});
+  await quickButton('#player',audioButtonName).waitFor();
+  await quickButton('#excel',documentButtonName).waitFor();
+  assert.equal(await tab.locator('#ordinary').getByRole('button').count(),0);
+  assert.deepEqual(fileReads.filter(([,path]) => path !== '/lecture.wav'),[]);
+  const playing = tab.locator('#player audio');
+  await playing.evaluate(audio => audio.play());
+  const completed = () => worker.evaluate(() => chrome.downloads.search({state:'complete',orderBy:['-startTime']}));
+  const beforeFiles = (await completed()).length;
+  for (const [row,role,name,path] of [
+    ['#player',audioButtonName,'lecture.wav','/lecture.wav'], ['#sound',audioButtonName,'soundtrack.wav','/soundtrack.wav'],
+    ['#opaque-player',audioButtonName,'节目原声.wav','/episode-8'],
+    ['#pdf',documentButtonName,'manual.pdf','/manual.pdf'], ['#word',documentButtonName,'notes.docx','/notes.docx'],
+    ['#excel',documentButtonName,'年度预算.xlsx','/attached-budget']
+  ]) {
+    const original = await tab.locator(row + ' > :first-child').boundingBox();
+    const button = quickButton(row,role);
+    const badge = await button.boundingBox();
+    assert.ok(original && badge && (badge.x >= original.x + original.width - 1 || badge.y >= original.y + original.height - 1),
+      'Button overlaps the player or link in ' + row);
+    await button.click();
+    await quickButton(row,'显示文件').waitFor();
+    const [record] = await completed();
+    assert.equal(basename(record.filename),name);
+    assert.deepEqual(await readFile(record.filename),files.get(path));
+    assert.equal(tab.url(),filePage);
+    assert.equal(await worker.evaluate(async () => (await chrome.tabs.query({})).length),1);
+    assert.equal(await playing.evaluate(audio => audio.paused),false);
+  }
+  assert.deepEqual(fileReads.filter(([,path])=>path==='/episode-8').map(([method])=>method),['HEAD','GET']);
+  const ordinary = tab.locator('#ordinary a');
+  await ordinary.evaluate((a,url) => { a.href=url; },fileOrigin+'/blocked.pdf');
+  await quickButton('#ordinary',documentButtonName).click();
+  await quickButton('#ordinary','重试下载').waitFor();
+  assert.equal((await completed()).length,beforeFiles+6);
+  await ordinary.evaluate(a => { a.href='/guide'; });
+  await quickButton('#ordinary','重试下载').waitFor({state:'hidden'});
+  await ordinary.evaluate((a,url) => { a.href=url; },fileOrigin+'/private.pdf');
+  await quickButton('#ordinary',documentButtonName).click();
+  const grant = quickButton('#ordinary','授权并重试');
+  await grant.waitFor();
+  assert.match(await grant.getAttribute('title'),/files\.example\.test/);
+  assert.equal((await completed()).length,beforeFiles+6);
+  assert.equal(tab.url(),filePage);
+  console.log('Audio player and audio/PDF/Word/Excel links saved original files inline; ordinary links stayed untouched, playback continued, mislabeled HTML failed in place.');
+  await tab.reload();
+  await quickButton('#pdf',documentButtonName).click();
+  await quickButton('#pdf','显示文件').waitFor();
+  assert.equal((await completed()).length,beforeFiles+6,'a repeat click should find the original file');
+  assert.equal(fileReads.filter(([method,path])=>path==='/manual.pdf' && method === 'GET').length,1);
+  const pastePage = await context.newPage();
+  await pastePage.goto(popupURL);
+  await pastePage.locator('summary').click();
+  await pastePage.locator('#post-link').fill(opaqueLink);
+  await pastePage.getByRole('button',{name:'识别',exact:true}).click();
+  const fileButton = pastePage.getByRole('button',{name:'下载 项目预算.xlsx',exact:true});
+  await fileButton.waitFor();
+  assert.deepEqual(attachmentRequests,['HEAD']);
+  const [task] = await Promise.all([context.waitForEvent('page'),fileButton.click()]);
+  await task.locator('#reveal').waitFor();
+  assert.deepEqual(attachmentRequests,['HEAD','GET']);
+  const savedFile = await task.evaluate(async () => (await chrome.downloads.search({state:'complete',orderBy:['-startTime'],limit:1}))[0].filename);
+  assert.equal(basename(savedFile),'项目预算.xlsx');
+  assert.deepEqual(await readFile(savedFile),workbook);
+  console.log('A pasted extensionless link preserved its UTF-8 Excel filename and original bytes.');
+  await pastePage.getByRole('button',{name:'识别',exact:true}).click();
+  await pastePage.getByRole('button',{name:'下载 项目预算.xlsx',exact:true}).click();
+  await pastePage.getByRole('button',{name:'在文件夹中显示 项目预算.xlsx',exact:true}).waitFor();
+  assert.deepEqual(attachmentRequests,['HEAD','GET','HEAD']);
+  assert.equal((await completed()).length,beforeFiles+7);
+  const [copyTask] = await Promise.all([context.waitForEvent('page'),pastePage.getByRole('button',{name:'再存一份',exact:true}).click()]);
+  await copyTask.locator('#reveal').waitFor();
+  assert.deepEqual(attachmentRequests,['HEAD','GET','HEAD','GET']);
+  const [copy] = await completed();
+  assert.notEqual(copy.filename,savedFile);
+  assert.deepEqual(await readFile(copy.filename),workbook);
+  await pastePage.getByRole('button',{name:'最近保存'}).click();
+  const rows = pastePage.locator('#recent-items li');
+  await rows.filter({hasText:'项目预算.xlsx'}).waitFor();
+  const pdfRow = rows.filter({hasText:'manual.pdf'});
+  await pdfRow.getByRole('button',{name:'在文件夹中显示 manual.pdf'}).waitFor();
+  assert.match(await pdfRow.getByRole('link').getAttribute('href'), /^https:\/\/cdn\.syndication\.twimg\.com\//);
+  const countBefore = await rows.count();
+  assert.ok(countBefore >= beforeFiles+6);
+  await worker.evaluate(id=>chrome.downloads.erase({id}),copy.id);
+  const unavailable = rows.filter({hasText:basename(copy.filename)});
+  await unavailable.getByText('文件不可用',{exact:false}).last().waitFor();
+  assert.equal(await unavailable.getByRole('button').count(),0);
+  assert.deepEqual(await readFile(copy.filename),workbook);
+  await pastePage.getByRole('button',{name:'清空记录',exact:true}).click();
+  await pastePage.getByRole('button',{name:'取消',exact:true}).click();
+  assert.equal(await rows.count(),countBefore);
+  await pastePage.getByRole('button',{name:'清空记录',exact:true}).click();
+  await pastePage.getByRole('button',{name:'确认清空',exact:true}).click();
+  await pastePage.getByText('还没有保存记录。',{exact:false}).waitFor();
+  assert.equal(await rows.count(),0);
+  assert.deepEqual(await readFile(savedFile),workbook);
+  assert.equal((await completed()).length,beforeFiles+7);
+  console.log('A repeated inline save reused the local PDF; recent saves showed files from both entry points, safe source links and a cancellable clear that preserved the files.');
+} finally {
+  try { await context?.close(); }
+  finally {
+    server?.closeAllConnections();
+    if (server?.listening) await new Promise(resolve => server.close(resolve));
+    await rm(dir,{recursive:true,force:true});
+  }
+}

@@ -1,0 +1,88 @@
+name: Chrome Web Store
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+      submit:
+        type: boolean
+        default: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing stable GitHub Release tag (e.g. v1.4.0)
+        required: true
+        type: string
+      submit:
+        description: Submit to the configured Chrome Web Store item after verification
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  attestations: read
+  id-token: write
+
+jobs:
+  store:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency:
+      group: chrome-store-${{ inputs.submit }}
+      cancel-in-progress: false
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Check release and submission target
+        env:
+          SUBMIT: ${{ inputs.submit }}
+          ENABLED: ${{ vars.CHROME_STORE_PUBLISH }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+(\.[0-9]+){1,3}$ ]] || { echo "Expected a stable release tag"; exit 1; }
+          if [[ "$SUBMIT" == "true" ]]; then
+            [[ "$ENABLED" == "true" && "$GITHUB_REF" == "refs/tags/$TAG" ]] || {
+              echo "Enable CHROME_STORE_PUBLISH and run on the matching release tag to submit"; exit 1;
+            }
+          fi
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease |
+            jq -e --arg tag "$TAG" '.tagName == $tag and .isDraft == false and .isPrerelease == false'
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Verify the GitHub Release ZIP and its provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          archive="shizhen-${TAG#v}.zip"
+          cd "$RUNNER_TEMP"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$archive"
+          source_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
+          gh attestation verify "$archive" --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+            --source-ref "refs/tags/$TAG" --source-digest "$source_sha" --deny-self-hosted-runners
+          unzip -p "$archive" manifest.json | jq -e --arg version "${TAG#v}" '.version == $version and .manifest_version == 3'
+          echo "Verified $archive ($source_sha)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Authenticate using Google Workload Identity Federation
+        if: inputs.submit
+        id: google
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: ${{ vars.CWS_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.CWS_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/chromewebstore
+          access_token_lifetime: 600s
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Upload the verified ZIP and submit it for review
+        if: inputs.submit
+        env:
+          CWS_ACCESS_TOKEN: ${{ steps.google.outputs.access_token }}
+          CWS_PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }}
+          CWS_ITEM_ID: ${{ vars.CWS_ITEM_ID }}
+        run: python3 scripts/chrome-store.py "$RUNNER_TEMP/shizhen-${TAG#v}.zip" "${TAG#v}"

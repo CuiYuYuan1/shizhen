@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>下载任务 · 拾帧</title>
+  <link rel="stylesheet" href="popup.css">
+  <link rel="stylesheet" href="download.css">
+  <script type="module" src="download.js"></script>
+</head>
+<body class="task-page">
+  <main class="task-shell">
+    <section class="task-card" aria-labelledby="title">
+      <header class="task-heading">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true"><i></i></span>
+          <span class="brand-name">拾帧</span>
+        </div>
+        <span class="task-type">下载任务</span>
+      </header>
+      <div class="task-body">
+        <h1 id="title">下载文件</h1>
+        <p id="subtitle"></p>
+        <p id="status" role="status" aria-live="polite">正在准备下载…</p>
+        <progress id="progress" max="1" aria-label="下载任务进度" aria-describedby="status"></progress>
+        <p id="detail" aria-live="polite"></p>
+        <div class="task-actions">
+          <button id="grant" class="primary" type="button" hidden>允许访问文件所在站点</button>
+          <button id="retry" class="primary" type="button" hidden>重试下载</button>
+          <button id="reveal" class="primary" type="button" hidden>在 Finder 中显示</button>
+          <button id="original" type="button" hidden>另存原始图片</button>
+          <button id="cancel" type="button">取消下载</button>
+        </div>
+        <p class="preview-tip">在 Finder 中选中文件，按 <kbd>空格</kbd> 快速预览。</p>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

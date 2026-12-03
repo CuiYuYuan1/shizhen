@@ -1,0 +1,218 @@
+// Runs in the extension's isolated world. Capture the clicked media before an SPA can recycle it.
+globalThis.shizhenInlineTarget = function (video) {
+  if (video.matches('img,audio,a,embed,object,iframe')) {
+    const target = video instanceof HTMLImageElement ? imageTarget(video) : attachmentTarget(video);
+    if (target && !target.postURL) target.postURL = inlineCardLink(video);
+    return target;
+  }
+  if (!(video instanceof HTMLVideoElement) || !video.isConnected || video.mediaKeys || video.srcObject) {
+    throw new Error('这个播放器没有可导出的视频文件。');
+  }
+  const src = video.currentSrc || video.src || video.querySelector('source[src]')?.src || '';
+  const target = {pageURL:location.href, src, title:document.title.slice(0, 200), label:video.title.slice(0, 100)};
+  const host = location.hostname;
+  if (/^(?:(?:www|mobile)\.)?(?:x|twitter)\.com$/.test(host)) {
+    const {owner, ownerOf, cardURL, permalink} = xCardTools(video);
+    const outer = owner?.parentElement?.closest('article');
+    target.quoted = Boolean(owner && (!owner.matches('article') || outer));
+    if (target.quoted) target.outerPostURL = cardURL(outer);
+    const attachment = video.closest('a[href*="/video/"]');
+    target.postURL = (attachment && (!owner || owner.contains(attachment)) && permalink(attachment.href)) || cardURL(owner);
+    target.onlyVideo = Boolean(owner && Array.from(owner.querySelectorAll('video')).filter(v => ownerOf(v) === owner).length === 1);
+    const dialog = video.closest('[role="dialog"]');
+    if (dialog && /\/video\/\d+\/?$/.test(location.pathname) && (!owner || owner === ownerOf(dialog))) {
+      target.postURL = location.href;
+    }
+    const player = video.closest('[data-testid="videoPlayer"],[data-testid="videoComponent"]');
+    target.poster = video.poster || player?.querySelector('img')?.src || '';
+    const poster = URL.canParse(target.poster) && new URL(target.poster);
+    const key = poster?.pathname?.match(/^\/(ext_tw_video|amplify_video|tweet_video)_thumb\/([\w-]+)(?:\/|\.|$)/);
+    if (key && poster.hostname === 'pbs.twimg.com' && !/^https?:/.test(src)) {
+      const prefix = 'https://video.twimg.com/' + key[1] + '/' + key[2];
+      const urls = performance.getEntriesByType('resource').map(e => e.name)
+        .filter(name => name.startsWith(prefix + '/') || name.startsWith(prefix + '.'));
+      target.loadedURL = urls.find(name => /\/pl\/[^/?]+\.m3u8(?:\?|$)/i.test(name)) ||
+        urls.find(name => /\/vid\/(?:avc1\/)?\d+x\d+\/[^/?]+\.mp4(?:\?|$)|\/tweet_video\/[^/?]+\.mp4(?:\?|$)/i.test(name)) || '';
+    }
+  } else if (host === 'bsky.app') {
+    target.postURL = inlineCardLink(video);
+    target.poster = video.poster;
+  } else if (/(^|\.)reddit\.com$/.test(host)) {
+    target.postURL = inlineCardLink(video);
+    let player;
+    for (let node = video; node && !player; node = node.getRootNode().host) {
+      player = node.closest('shreddit-player,reddit-video-player');
+    }
+    target.redditURL = player?.getAttribute('playback-hls') || player?.getAttribute('src') || player?.getAttribute('source-url') || '';
+  } else if (/(^|\.)bilibili\.com$/.test(host)) {
+    target.biliMain = Boolean(video.closest('.bpx-player-video-wrap,.bilibili-player-video-wrap'));
+  }
+  return target;
+};
+
+function xCardTools(element) {
+  const explicitQuote = '[data-testid="quoteTweet"],[data-slot="embedded-tweet-frame"]';
+  const cardSelector = explicitQuote + ',div[role="link"]';
+  function ownerOf(node) {
+    const article = node.closest('article');
+    for (let card = node.closest(cardSelector); card; card = card.parentElement?.closest(cardSelector)) {
+      if (card.matches(explicitQuote)) return card;
+      // The timeline also renders quotes as a clickable card with its own author/date and no href.
+      if (article?.contains(card) && card.querySelector('time,[data-testid="User-Name"]') && card.querySelector(element.localName)) return card;
+    }
+    return article;
+  }
+  function permalink(raw) {
+    if (!raw || !URL.canParse(raw, location.href)) return '';
+    const u = new URL(raw, location.href);
+    if (u.protocol !== 'https:' || u.username || u.password || !/^(?:(?:www|mobile)\.)?(?:x|twitter)\.com$/.test(u.host) ||
+        !/^\/(?:\w+|i\/web)\/status(?:es)?\/\d{1,22}(?:\/video\/[1-9]\d*)?\/?$/i.test(u.pathname)) return '';
+    return u.origin + u.pathname;
+  }
+  function cardURL(card) {
+    if (!card) return '';
+    const frame = card.matches('article') ? card.parentElement : card;
+    if (frame?.matches('[role="link"],' + explicitQuote)) {
+      const direct = permalink(frame.getAttribute('data-href')) ||
+        permalink(frame.querySelector(':scope > a[aria-hidden="true"][tabindex="-1"][href]')?.href);
+      if (direct) return direct;
+    }
+    for (const date of card.querySelectorAll('time,a[data-base-ui-tooltip-trigger][href*="/status"]')) {
+      if (ownerOf(date) !== card) continue;
+      const link = permalink(date.closest('a[href]')?.href);
+      if (link) return link;
+    }
+    return '';
+  }
+  return {owner:ownerOf(element), ownerOf, cardURL, permalink};
+}
+
+function inlineCardLink(element) {
+  const host = location.hostname;
+  if (/^(?:(?:www|mobile)\.)?(?:x|twitter)\.com$/.test(host)) {
+    const {owner, cardURL} = xCardTools(element);
+    const quote = owner && (!owner.matches('article') || owner.parentElement?.closest('article'));
+    return cardURL(owner) || (quote ? location.origin : '');
+  }
+  if (host === 'bsky.app') {
+    const boundary = 'article,[data-testid^="feedItem-"],[data-testid^="postThreadItem-"],[data-testid*="quote" i]';
+    const owner = element.closest(boundary);
+    const links = owner ? [owner, ...owner.querySelectorAll('a[href*="/post/"]')] : [];
+    const posts = new Set(links.filter(a => a.matches('a[href*="/post/"]') && a.closest(boundary) === owner)
+      .map(a => a.href.split(/[?#]/)[0].replace(/\/$/, '')));
+    const link = element.closest('a[href*="/post/"]')?.href || (posts.size === 1 ? [...posts][0] : '');
+    return link || (owner?.matches('[data-testid*="quote" i]') ? location.origin : '');
+  }
+  if (/(^|\.)reddit\.com$/.test(host)) {
+    for (let node = element; node; node = node.getRootNode().host) {
+      const post = node.closest('shreddit-post,.thing.link');
+      if (!post) continue;
+      const id = [post.id, post.getAttribute('post-id'), post.dataset.fullname].map(s => s?.match(/^t3_([a-z0-9]+)$/i)?.[1]).find(Boolean);
+      const link = post.getAttribute('permalink') || post.querySelector('a.comments')?.href;
+      if (id) return location.origin + '/comments/' + id;
+      if (link && URL.canParse(link,location.href)) return new URL(link,location.href).href;
+      break;
+    }
+  }
+  return '';
+}
+
+function attachmentTarget(el) {
+  if (!el.isConnected || !globalThis.shizhenLinks) return null;
+  const audio = el instanceof HTMLAudioElement;
+  const anchor = el instanceof HTMLAnchorElement;
+  let raw, mime = (el.getAttribute('type') || '').slice(0,180);
+  const name = anchor ? el.download.slice(0,1024) : '';
+  let label = (el.getAttribute('aria-label') || (anchor ? el.textContent.trim() : '') || el.title || '').slice(0,160);
+  if (audio) {
+    if (el.mediaKeys || el.srcObject) return null;
+    const sources = Array.from(el.querySelectorAll(':scope > source[src]'));
+    raw = el.currentSrc || (el.getAttribute('src')?.trim() && el.src);
+    const source = raw ? sources.find(s => s.src === raw) :
+      sources.find(s => s.getAttribute('src')?.trim() && (!s.type || el.canPlayType(s.type)) &&
+        (!s.media || matchMedia(s.media).matches));
+    raw ||= source?.src;
+    if (source?.type) mime = source.type.slice(0,180);
+  } else if (anchor) {
+    if (!el.getAttribute('href')?.trim().split('#')[0] || el.closest('audio,video')) return null;
+    raw = el.href;
+    if (/^(?:(?:www|mobile)\.)?(?:x|twitter)\.com$/.test(location.hostname) &&
+        URL.canParse(raw) && new URL(raw).hostname === 't.co' && /^https?:\/\//i.test(el.title)) {
+      raw = el.title;
+      if (label === raw) label = '';
+    }
+  } else {
+    raw = el.getAttribute(el.localName === 'object' ? 'data' : 'src');
+  }
+  if (!raw?.trim() || !URL.canParse(raw, document.baseURI)) return null;
+  let src;
+  try { src = globalThis.shizhenLinks.mediaURL(new URL(raw, document.baseURI).href).href; }
+  catch { return null; }
+  const item = globalThis.shizhenLinks.resourceFromLink(src,{name,mime,label});
+  // The player can already be streaming from a URL whose type is only present in HTTP headers.
+  const opaqueAudio = audio && !item && (!mime || /^(?:application|binary)\/octet-stream(?:\s*;|$)/i.test(mime));
+  if (!opaqueAudio && (!item || (item.kind !== 'audio' && item.kind !== 'document') ||
+      (audio && item.kind !== 'audio') || (!audio && !anchor && item.kind !== 'document'))) return null;
+  return {kind:item?.kind || 'audio', src, mime, name, label:item?.label || label || '音频',
+    format:item?.format || '', sourceName:item?.sourceName || '', audioPlayer:audio, pageURL:location.href, title:document.title.slice(0,200)};
+}
+
+// Some X carousels place the photo link above the image in a sibling stacking layer.
+globalThis.shizhenInlineImageLink = function (image) {
+  const enclosing = image.closest('a[href]');
+  if (enclosing || !/^(?:(?:www|mobile)\.)?(?:x|twitter)\.com$/.test(location.hostname)) return enclosing;
+  for (let box = image.parentElement; box && !box.matches('article,[role="dialog"],body'); box = box.parentElement) {
+    const links = box.querySelectorAll(':scope > a[href*="/photo/"]');
+    if (links.length === 1 && box.querySelectorAll('img').length === 1) return links[0];
+  }
+  return null;
+};
+
+function imageTarget(image) {
+  if (!image.isConnected || !image.complete || !image.naturalWidth) return null;
+  if (image.closest('video,shreddit-player,reddit-video-player,[data-testid="videoPlayer"],[data-testid="videoComponent"],.bpx-player-container,.bilibili-player,nav,aside,footer,[role="navigation"],[role="complementary"],[data-testid*="avatar" i],[class~="avatar" i],[class~="emoji" i],[class~="sidebar" i]')) return null;
+
+  function url(raw) {
+    if (!raw || !URL.canParse(raw, document.baseURI)) return null;
+    const candidate = new URL(raw, document.baseURI);
+    return /^https?:$/.test(candidate.protocol) && !candidate.username && !candidate.password ? candidate : null;
+  }
+  const shown = url(image.currentSrc || image.src);
+  if (!shown) return null;
+  const link = globalThis.shizhenInlineImageLink(image);
+  const xSite = /^(?:(?:www|mobile)\.)?(?:x|twitter)\.com$/.test(location.hostname);
+  if (xSite) {
+    if (shown.origin !== 'https://pbs.twimg.com' || !shown.pathname.startsWith('/media/')) return null;
+    if (!image.closest('article,[role="dialog"],[data-testid="tweetPhoto"],a[href*="/photo/"]')) return null;
+    shown.pathname = shown.pathname.replace(/:(?:small|medium|large|orig|thumb|\d+x\d+)$/i,'');
+    shown.searchParams.set('name','orig');
+    const photoLink = url(link?.href);
+    const attachment = photoLink?.origin === location.origin && photoLink.pathname.match(/^\/(?:\w+|i\/web)\/status(?:es)?\/(\d{1,22})\/photo\/([1-9]\d*)\/?$/i);
+    return {kind:'image', pageURL:location.href, src:shown.href, postURL:attachment ? photoLink.href : '',
+      title:attachment ? 'X 帖子 ' + attachment[1] : 'X 图片',
+      label:attachment ? '附件 ' + attachment[2] + ' · 帖子图片' : shown.pathname.split('/').pop().split(/[.:]/)[0] || '帖子图片'};
+  }
+  if (!image.closest('article,main,[role="main"],figure,picture,.cooked,shreddit-post,[slot="post-media-container"],[role="dialog"]') &&
+      !document.contentType.startsWith('image/')) return null;
+  if (/\/(?:avatars?|profile_images|emojis?|icons?|logos?)\//i.test(shown.pathname) ||
+      /\.(?:svgz?|ico)$/i.test(shown.pathname) || image.closest('header,[class~="logo" i],[class~="recommendations" i]')) return null;
+  if (Math.max(image.naturalWidth,image.width) < 120 || Math.max(image.naturalHeight,image.height) < 72) return null;
+  const linked = url(link?.href);
+  const imageExt = /\.(?:jpe?g|png|gif|webp|avif|bmp|tiff?|heic|heif)$/i;
+  let full = linked && imageExt.test(linked.pathname) ? linked : url(image.getAttribute('data-original')) || url(image.getAttribute('data-fullres-src'));
+  if (!full) {
+    const sets = [...Array.from(image.closest('picture')?.querySelectorAll('source[srcset]') || [], s => s.srcset), image.srcset, image.getAttribute('data-srcset')];
+    for (const set of sets) {
+      if (!set) continue;
+      const candidates = Array.from(set.matchAll(/(?:^|,\s*)(\S+?)\s+(\d+(?:\.\d+)?)(?:w|x)\s*(?=,|$)/g),
+        m => ({url:url(m[1]), weight:Number(m[2])})).filter(c => c.url);
+      // Preserve the displayed picture's art direction/format, even with multiple source sets.
+      if (candidates.some(c => c.url.href === shown.href)) {
+        full = candidates.sort((a,b) => b.weight - a.weight)[0].url;
+        break;
+      }
+    }
+  }
+  return {kind:'image', pageURL:location.href, src:(full || shown).href, title:document.title.slice(0,200),
+    label:(image.alt || (full || shown).pathname.split('/').pop()?.replace(/\.[a-z0-9]+$/i,'') || '图片').slice(0,100)};
+}

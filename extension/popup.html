@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>拾帧</title>
+  <link rel="stylesheet" href="popup.css">
+  <script type="module" src="popup.js"></script>
+  <script type="module" src="popup-updates.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"><i></i></span>
+      <h1>拾帧</h1>
+    </div>
+    <button class="refresh" id="refresh" type="button">
+      <span class="refresh-icon" aria-hidden="true">↻</span>重新扫描
+    </button>
+  </header>
+  <a id="release-update" class="release-update" target="_blank" rel="noopener noreferrer" hidden></a>
+  <main>
+    <nav class="views" aria-label="查看资源">
+      <button type="button" id="current-view" aria-pressed="true" aria-controls="current-panel">本页资源</button>
+      <button type="button" id="recent-view" aria-pressed="false" aria-controls="recent-panel">最近保存</button>
+    </nav>
+    <div id="current-panel">
+      <button type="button" id="enable-inline" class="refresh" hidden>在此网站始终显示快捷下载</button>
+      <p id="inline-site-status" role="status" hidden></p>
+      <details class="link-lookup">
+        <summary>粘贴帖子或文件链接</summary>
+        <form id="link-form">
+          <label for="post-link">X、Bluesky 帖子或资源直链</label>
+          <div class="link-inputs">
+            <input id="post-link" type="url" placeholder="https://…" required autocomplete="off" spellcheck="false">
+            <button id="lookup" type="submit">识别</button>
+          </div>
+        </form>
+      </details>
+      <div class="source" id="source" hidden>
+        <p class="eyebrow" id="source-label">当前页面</p>
+        <p class="source-title" id="page-title"></p>
+      </div>
+      <section class="media" aria-labelledby="media-heading" aria-busy="true" id="media">
+        <div class="media-header">
+          <h2 id="media-heading">可下载资源</h2>
+          <span class="count" id="count" hidden></span>
+        </div>
+        <p class="message" id="message" role="status">正在扫描页面…</p>
+        <ul id="items"></ul>
+        <p class="hint" id="hint" hidden></p>
+      </section>
+    </div>
+    <section id="recent-panel" aria-labelledby="recent-view" hidden>
+      <div class="media-header">
+        <p class="meta">仅保存在此浏览器，最多 40 条</p>
+        <button type="button" id="clear-recent" class="text-action" hidden>清空记录</button>
+      </div>
+      <div id="clear-prompt" hidden>
+        <p>清空保存记录？已下载的文件会保留。</p>
+        <button type="button" class="refresh" id="cancel-clear">取消</button>
+        <button type="button" class="refresh" id="confirm-clear">确认清空</button>
+      </div>
+      <p id="recent-status" class="message" role="status"></p>
+      <ul id="recent-items"></ul>
+    </section>
+  </main>
+  <p class="visually-hidden" role="status" id="announcement"></p>
+</body>
+</html>
