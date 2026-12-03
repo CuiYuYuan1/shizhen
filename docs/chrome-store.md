@@ -4,6 +4,8 @@
 
 ## 首次建项
 
+本仓库已备好可上传的[使用场景截图（1280×800）](store/screenshot-1280x800.png)、[宣传图（440×280）](store/promo-440x280.png)和[扩展图标（128×128）](../extension/icons/128.png)。隐私政策可填写[拾帧隐私说明](https://github.com/CuiYuYuan1/shizhen/blob/main/PRIVACY.md)。
+
 1. 发布者用自己的 Google 账号注册 Chrome Web Store 开发者、完成注册费用与账户验证、启用两步验证，在后台确认公开联系信息。由发布者接受协议并决定发布地区和可见性。[注册说明](https://developer.chrome.com/docs/webstore/register)
 2. 在开发者后台创建条目，上传对应稳定版的 `shizhen-版本.zip`。商店 API 用于更新已有条目。准备面向实际使用的介绍、128×128 图标、至少一张无私人内容的 1280×800 功能截图，并备好 440×280 宣传图。[首次发布](https://developer.chrome.com/docs/webstore/publish) · [图像规格](https://developer.chrome.com/docs/webstore/images)
 3. 在隐私表单说明单一用途「识别并保存当前网页的媒体和附件」，逐项填写权限用途，提供公众可读的隐私政策网址及可联系的支持渠道。申报须覆盖用户点击后向来源站点、平台接口和 CDN 发出的请求，以及用于定位和去重的本地下载记录。发布者应核实实际表单与本次发行代码的一致性。[拾帧隐私说明](https://github.com/CuiYuYuan1/shizhen/blob/main/PRIVACY.md) · [隐私填写说明](https://developer.chrome.com/docs/webstore/cws-dashboard-privacy)
