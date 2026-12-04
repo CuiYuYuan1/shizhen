@@ -127,6 +127,38 @@ try {
   clicked = await target(generic, '<video src="/one.mp4"></video><video title="第二段" src="/two.mp4"></video>');
   assert.equal((await resolveInlineVideo(clicked,generic)).item.url,'https://forum.example.test/two.mp4');
   await assert.rejects(resolveInlineVideo({...clicked,src:'file:///not-allowed.mp4'},generic), /完整视频/);
+  clicked = await target(generic, '<base href="/clips/"><div data-mp4="first.mp4"><video></video></div>' +
+    '<div data-m3u8="second.m3u8"><div class="dplayer"><video></video></div></div>');
+  job = await resolveInlineVideo(clicked,generic);
+  assert.equal(job.item.url,'https://forum.example.test/clips/second.m3u8');
+  assert.equal(job.item.format,'hls');
+  clicked = await target(generic,'<div data-mp4="/wrong.mp4"><video></video><video></video></div>');
+  assert.equal(clicked.playerURL,undefined);
+  await page.evaluate(() => {
+    const [first,other] = document.querySelectorAll('video');
+    first.src = 'blob:' + location.origin + '/first';
+    other.src = 'blob:' + location.origin + '/other';
+    window.dp = {video:first,options:{video:{url:'/first.mp4'}}};
+    window.shizhenResourceLog = {names:() => ['https://forum.example.test/earlier.mp4']};
+  });
+  const capture = () => page.locator('video').last().evaluate(v => globalThis.shizhenInlineTarget(v));
+  globalThis.chrome.scripting.executeScript = async ({func,args,target}) => {
+    assert.deepEqual(target,injection);
+    return [{result:await page.evaluate(func,args[0])}];
+  };
+  clicked = await capture();
+  assert.equal(clicked.playerURL,undefined);
+  await assert.rejects(resolveInlineVideo(clicked,generic,injection),/完整视频/);
+  await page.evaluate(() => {
+    window.art = {video:document.querySelectorAll('video')[1],option:{url:'/other.mp4'}};
+  });
+  assert.equal((await resolveInlineVideo(clicked,generic,injection)).item.url,'https://forum.example.test/other.mp4');
+  await page.evaluate(() => { document.querySelectorAll('video')[1].src = 'blob:' + location.origin + '/replacement'; });
+  await assert.rejects(resolveInlineVideo(clicked,generic,injection),/完整视频/);
+  const fallbackFeed = 'https://www.youtube.com/';
+  clicked = await target(fallbackFeed,'<div data-mp4="/unrelated.mp4"><video></video></div>');
+  assert.equal(clicked.playerURL,undefined);
+  await assert.rejects(resolveInlineVideo({...clicked,src:'https://cdn.example/preview.mp4'},fallbackFeed,injection),/作品播放页/);
   html = '<meta charset="utf-8"><audio controls preload="none"><source src="/talk" type="audio/mpeg"></audio>' +
     '<audio controls preload="none" src="/stream-id"></audio>' +
     '<a href="https://t.co/abcd" title="https://cdn.example/notes.docx">notes</a>' +

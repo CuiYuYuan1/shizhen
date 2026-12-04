@@ -179,7 +179,7 @@
       const now = current || globalThis.shizhenInlineTarget(record.media);
       if (!now) return false;
       if (now.kind !== before.kind || now.format !== before.format || now.sourceName !== before.sourceName ||
-          now.src !== before.src || now.poster !== before.poster || now.postURL !== before.postURL || now.noteImageIndex !== before.noteImageIndex ||
+          now.playerURL !== before.playerURL || now.src !== before.src || now.poster !== before.poster || now.postURL !== before.postURL || now.noteImageIndex !== before.noteImageIndex ||
           now.quoted !== before.quoted || now.outerPostURL !== before.outerPostURL ||
           now.redditURL !== before.redditURL || now.biliMain !== before.biliMain) return false;
       if (now.biliMain && now.pageURL !== before.pageURL) {
@@ -382,7 +382,9 @@
     const nested = adjacent && target && media.parentElement?.closest('audio,object,a[href]');
     // Embedded player fallback links and duplicate links around a player share a single action.
     const covered = nested && globalThis.shizhenInlineTarget(nested)?.src === target.src;
-    if (isVideo ? (searchPage && !target) || media.error || media.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || media.mediaKeys || (media.srcObject && !shizhenNotePlayerURL(media)) :
+    const awaitingVideo = isVideo && media.readyState < HTMLMediaElement.HAVE_CURRENT_DATA;
+    const configured = awaitingVideo && !media.mediaKeys && !media.srcObject && globalThis.shizhenInlineTarget(media)?.playerURL;
+    if (isVideo ? (searchPage && !target) || media.error || (awaitingVideo && !configured) || media.mediaKeys || (media.srcObject && !shizhenNotePlayerURL(media)) :
         !target || covered) {
       if (record) {
         record.host.hidden = true;
@@ -412,7 +414,7 @@
       reset(record);
     }
     record.remix.hidden = adjacent && !globalThis.shizhenLinks.canRemix(target);
-    if (record.target && (!isVideo || media.currentSrc !== record.target.src || location.href !== record.target.pageURL) && !stillOnMedia(record, target)) {
+    if (record.target && (record.target.playerURL || !isVideo || media.currentSrc !== record.target.src || location.href !== record.target.pageURL) && !stillOnMedia(record, target)) {
       reset(record);
     }
     if (adjacent) {

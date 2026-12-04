@@ -78,6 +78,10 @@ export async function resolveInlineVideo(target, senderURL, documentTarget) {
     throw new Error(watch.hint || '请在工具栏选择该页提供的视频文件。');
   }
 
+  if (/(^|\.)(?:youtube\.com|youtu\.be|pornhub\.com)$/.test(page.hostname)) {
+    throw new Error('请在作品播放页选择对应的视频文件。');
+  }
+
   const matched = await communityVideo(page,documentTarget,target);
   if (matched) return matched;
   if (page.origin === 'https://haokan.baidu.com' && linked?.origin === page.origin) {
@@ -147,6 +151,28 @@ export async function resolveInlineVideo(target, senderURL, documentTarget) {
   }
   if (direct && !/\.(?:m4s|cmfv|cmfa)$/i.test(direct.pathname)) {
     return result({kind:'video', url:direct.href, label:typeof target.label === 'string' && target.label || '视频'});
+  }
+  if (target.genericPlayer && (!target.src || target.src.startsWith('blob:'))) {
+    let stream = optionalURL(target.playerURL);
+    if (!stream && target.src && documentTarget) {
+      const [{result:source} = {}] = await chrome.scripting.executeScript({
+        target:documentTarget, world:'MAIN', args:[{pageURL:page.href,src:target.src}],
+        func:({pageURL,src}) => {
+          if (location.href !== pageURL) return '';
+          const matches = [...document.querySelectorAll('video')].filter(v => (v.currentSrc || v.src) === src);
+          if (matches.length !== 1) return '';
+          const [video] = matches;
+          if (video.mediaKeys || video.srcObject) return '';
+          const local = video.closest('.dplayer')?.dp;
+          const dp = local?.video === video ? local : window.dp?.video === video ? window.dp : null;
+          const raw = dp?.options?.video?.url || (window.art?.video === video && window.art.option?.url);
+          return typeof raw === 'string' && raw && URL.canParse(raw,document.baseURI) ? new URL(raw,document.baseURI).href : '';
+        }
+      });
+      stream = optionalURL(source);
+    }
+    const item = stream && resourceFromLink(stream.href,{label:target.label || '视频'});
+    if (item?.kind === 'video') return result(item);
   }
   throw new Error('这个播放器没有提供可识别的完整视频地址。');
 }

@@ -4,7 +4,8 @@
   const builtin = [
     /(^|\.)(?:x|twitter)\.com$/, /^bsky\.app$/, /(^|\.)reddit\.com$/, /(^|\.)douyin\.com$/, /(^|\.)xiaohongshu\.com$/,
     /(^|\.)bilibili\.com$/, /(^|\.)zhihu\.com$/, /^(?:c\.)?tieba\.baidu\.com$/, /^haokan\.baidu\.com$/, /^baike\.baidu\.com$/,
-    /^www\.baidu\.com$/, /(^|\.)youtube\.com$/, /(^|\.)pornhub\.com$/
+    /^www\.baidu\.com$/, /(^|\.)youtube\.com$/, /(^|\.)pornhub\.com$/,
+    /(^|\.)(?:51cg\d*|chigua\w*|cg\d+|heiliao\w*|zztt\d*|hlbdy\w*)\.[a-z]{2,10}$/i
   ];
   const historyLimits = [40, 100, 200, 500];
   const defaults = Object.freeze({

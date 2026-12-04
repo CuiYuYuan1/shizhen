@@ -119,4 +119,19 @@ chrome.scripting.executeScript = async ({func}) => {
 assert.equal((await scanActiveTab()).items.length,0);
 gallery = {title:'当前图集',sourceURL:noteURL,items:[photo]};
 assert.deepEqual((await scanActiveTab()).items.map(item=>item.url),[photo.url]);
+const article = {pageUrl:'https://forum.test/posts/2',title:'嵌入视频',items:[],frameURLs:['https://player.test/embed/2']};
+const iframeVideo = {kind:'video',url:'https://cdn.test/clip.mp4',format:'mp4',label:'片段'};
+let topDocument = 'original';
+chrome.scripting.executeScript = async ({target,args}) => {
+  if (!target.allFrames) return [{frameId:0,documentId:'original',result:article}];
+  assert.deepEqual(args[1],article.frameURLs);
+  return [
+    {frameId:0,documentId:topDocument,result:null},
+    {frameId:3,documentId:'player',result:{pageUrl:article.frameURLs[0],items:[iframeVideo]}},
+    {frameId:5,documentId:'sidebar',result:{pageUrl:'https://ads.test/embed',items:[{...iframeVideo,url:'https://cdn.test/ad.mp4'}]}}
+  ];
+};
+assert.deepEqual((await scanActiveTab()).items.map(item=>item.url),[iframeVideo.url]);
+topDocument = 'new-page';
+assert.deepEqual((await scanActiveTab()).items,[]);
 console.log('Exact X attachment, Bluesky identity, filename and permission checks passed.');

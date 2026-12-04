@@ -1,9 +1,13 @@
 // Chrome serializes this function for execution in the active tab's isolated world.
-export function scanPage(suffixes = []) {
+export function scanPage(suffixes = [], allowedFrames) {
   const pageUrl = location.href;
   const site = location.hostname.toLowerCase();
   const isX = /^(?:[\w-]+\.)?(?:x|twitter)\.com$/.test(site);
   const isReddit = /^(?:[\w-]+\.)?reddit\.com$/.test(site);
+  const supportsGenericPlayers = hostname => !/(^|\.)(?:x\.com|twitter\.com|reddit\.com|bsky\.app|bilibili\.com|douyin\.com|xiaohongshu\.com|zhihu\.com|baidu\.com|youtube\.com|youtube-nocookie\.com|youtu\.be|pornhub\.com)$/.test(hostname);
+  const genericPlayerSite = supportsGenericPlayers(site);
+  if (allowedFrames && (!genericPlayerSite || !allowedFrames.includes(pageUrl))) return null;
+  const frameURLs = [];
   const items = new Map();
   const resources = [];
   const seenResources = new Set();
@@ -12,10 +16,10 @@ export function scanPage(suffixes = []) {
   function decodePath(raw) {
     try { return decodeURIComponent(raw); } catch { return raw; }
   }
-  function url(value) {
+  function url(value, base = document.baseURI) {
     if (!value || typeof value !== 'string') return null;
     try {
-      const u = new URL(value, document.baseURI);
+      const u = new URL(value, base);
       return /^https?:$/.test(u.protocol) && !u.username && !u.password ? u : null;
     } catch { return null; }
   }
@@ -282,13 +286,71 @@ export function scanPage(suffixes = []) {
       }
     }
     for (const el of container.querySelectorAll('video')) {
-      if (el.closest(excluded) || !belongs(el)) continue;
+      if (el.closest(excluded) || !belongs(el) || el.mediaKeys || el.srcObject) continue;
       const sources = [...el.querySelectorAll('source[src]')].map(s => [s.src, s.type]);
       sources.push([el.currentSrc,el.getAttribute('type')], [el.getAttribute('src'),el.getAttribute('type')]);
       for (const [src, mime] of sources) {
         const u = url(src);
         if (!u || (isReddit && redditVideo(u.href, el.poster))) continue;
         add('video', u.href, { format:format(u, mime), label:el.title, thumbnail:el.poster });
+      }
+    }
+    if (genericPlayerSite) {
+      for (const node of container.querySelectorAll('[data-config],[data-video],[data-m3u8],[data-mp4],[data-url],[data-src]')) {
+        if (node.closest(excluded) || !belongs(node)) continue;
+        const players = node.matches('video') ? [node] : node.querySelectorAll('video');
+        if (players.length > 1 || players[0]?.mediaKeys || players[0]?.srcObject) continue;
+        const candidates = [];
+        let poster = players[0]?.poster;
+        for (const attr of ['data-config','data-video']) {
+          const raw = node.getAttribute(attr);
+          if (!raw || raw.length > 65536) continue;
+          try {
+            const cfg = JSON.parse(raw);
+            candidates.push(cfg?.video?.url,cfg?.url,cfg?.src);
+            poster ||= cfg?.video?.pic || cfg?.video?.poster || cfg?.pic || cfg?.poster;
+          } catch { /* Other components can use these attributes for unrelated data. */ }
+        }
+        for (const attr of ['data-m3u8','data-mp4','data-url','data-src']) candidates.push(node.getAttribute(attr));
+        for (const candidate of candidates) {
+          const stream = url(candidate);
+          if (stream && videoFormats.has(format(stream))) {
+            add('video', stream.href, {label:node.title,thumbnail:poster});
+            break;
+          }
+        }
+      }
+      // MacCMS pages can put a JSON assignment next to the one video it configures.
+      const videos = document.querySelectorAll('video');
+      const onlyVideo = videos.length === 1 && videos[0];
+      if (onlyVideo && container.contains(onlyVideo) && belongs(onlyVideo) && !onlyVideo.closest(excluded) &&
+          !onlyVideo.mediaKeys && !onlyVideo.srcObject) {
+        const configs = new Set();
+        const holder = onlyVideo.closest('#player,.player,.dplayer,.artplayer-app,.video-js,[data-player]') || onlyVideo.parentElement;
+        for (const script of holder.querySelectorAll('script:not([src])')) {
+          if (script.closest(excluded) || !belongs(script) || !container.contains(script)) continue;
+          const raw = script.textContent;
+          if (raw.length > 65536) continue;
+          const assignment = raw.match(/^\s*(?:(?:var|let|const)\s+|window\.)?player_aaaa\s*=\s*(\{[\s\S]*\})\s*;?\s*$/);
+          if (!assignment) continue;
+          try {
+            const cfg = JSON.parse(assignment[1]);
+            const stream = url(cfg.url);
+            if ((cfg.encrypt == null || cfg.encrypt === 0 || cfg.encrypt === '0') && stream && videoFormats.has(format(stream))) configs.add(stream.href);
+          } catch { /* Only plain JSON assignments describe a static source. */ }
+        }
+        if (configs.size === 1) add('video',configs.values().next().value,{label:onlyVideo.title,thumbnail:onlyVideo.poster});
+      }
+      for (const frame of container.querySelectorAll('iframe[src]')) {
+        if (frame.closest(excluded) || !belongs(frame) || !frame.checkVisibility({visibilityProperty:true,opacityProperty:true})) continue;
+        const src = url(frame.getAttribute('src'));
+        if (!src || !supportsGenericPlayers(src.hostname)) continue;
+        if (frameURLs.length < 80 && !frameURLs.includes(src.href)) frameURLs.push(src.href);
+        for (const [key,value] of src.searchParams) {
+          if (!/^(?:url|v|src|video|m3u8|mp4|playurl)$/i.test(key)) continue;
+          const stream = url(value,src.href);
+          if (stream && videoFormats.has(format(stream))) add('video', stream.href, {label:frame.title});
+        }
       }
     }
     for (const img of container.querySelectorAll('img')) if (belongs(img)) genericImage(img);
@@ -309,6 +371,7 @@ export function scanPage(suffixes = []) {
     .map(value => value?.match(/^t3_([a-z0-9]+)$/i)?.[1]).find(Boolean);
   const sourceURL = redditPostId ? location.origin + '/comments/' + redditPostId : pageUrl;
   return { pageUrl, sourceURL, contentType:document.contentType, title:(article?.getAttribute('post-title') || document.title).trim(), items:[...items.values()], resources,
+    frameURLs,
     hint:items.size ? '' : '打开帖子详情并展开图片或播放视频，然后重新识别。' };
 }
 

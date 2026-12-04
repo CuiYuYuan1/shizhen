@@ -71,9 +71,38 @@ globalThis.shizhenInlineTarget = function (video) {
       if (id) { target.postURL = 'https://www.douyin.com/video/' + id; break; }
     }
     if (!target.postURL && /^\/video\/\d{12,22}\/?$/.test(location.pathname)) target.postURL = location.origin + location.pathname;
+  } else if ((!src || src.startsWith('blob:')) &&
+      !/(^|\.)(?:youtube\.com|youtu\.be|pornhub\.com|zhihu\.com)$/.test(host)) {
+    target.genericPlayer = true;
+    const configured = shizhenConfiguredPlayerURL(video);
+    if (configured) target.playerURL = configured;
   }
   return target;
 };
+
+// A container advertising a source must own only the selected video. The page's network history
+// can contain preloads or a previous work even when there is just one player on screen.
+function shizhenConfiguredPlayerURL(video) {
+  const holder = video.closest('[data-config],[data-video],[data-m3u8],[data-mp4],[data-url],[data-src]');
+  if (!holder || (holder !== video && holder.querySelectorAll('video').length !== 1)) return '';
+  const candidates = [];
+  for (const name of ['data-config','data-video']) {
+    const raw = holder.getAttribute(name);
+    if (!raw || !raw.trimStart().startsWith('{') || raw.length > 250000) continue;
+    try {
+      const config = JSON.parse(raw);
+      candidates.push(config?.video?.url,config?.url,config?.src);
+    } catch { /* Other components can use these attributes for unrelated data. */ }
+  }
+  for (const name of ['data-m3u8','data-mp4','data-url','data-src']) candidates.push(holder.getAttribute(name));
+  for (const value of candidates) {
+    if (typeof value !== 'string' || !value || !URL.canParse(value,document.baseURI)) continue;
+    const url = new URL(value,document.baseURI);
+    if (['http:','https:'].includes(url.protocol) && !url.username && !url.password &&
+        /\.(?:m3u8|mp4|webm|mov|m4v|mkv)$/i.test(url.pathname)) return url.href;
+  }
+  return '';
+}
 
 function xCardTools(element) {
   const explicitQuote = '[data-testid="quoteTweet"],[data-slot="embedded-tweet-frame"]';

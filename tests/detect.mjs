@@ -9,7 +9,7 @@ const browser = await chromium.launch({ headless:true, executablePath:process.en
 const page = await browser.newPage();
 let html;
 await page.route('**/*', route => route.request().isNavigationRequest()
-  ? route.fulfill({contentType:'text/html; charset=utf-8', body:html})
+  ? route.fulfill({contentType:'text/html; charset=utf-8', body:route.request().frame() === page.mainFrame() ? html : '<html></html>'})
   : route.abort());
 async function scan(path, body, resources = []) {
   html = '<!doctype html><html><head><title>Test post</title></head><body>' + body + '</body></html>';
@@ -33,6 +33,25 @@ try {
   assert.deepEqual(reddit.items.map(x=>x.url),['https://v.redd.it/testvideo/HLSPlaylist.m3u8']);
   const generic = await scan('https://forum.test/posts/1','<article><img width="220" height="180" alt="cat" src="/small.jpg" srcset="/small.jpg 220w, /large.jpg 1200w"><video src="blob:https://forum.test/s"></video><video><source type="video/mp4" src="/demo.mp4"></video><aside><img width="500" height="400" src="/ad.jpg"></aside></article>');
   assert.deepEqual(generic.items.map(x=>x.url).sort(),['https://forum.test/demo.mp4','https://forum.test/large.jpg']);
+  const embedded = await scan('https://forum.test/posts/9', '<article>' +
+    '<div data-config="malformed" data-url="javascript:invalid"></div>' +
+    `<div data-config='{"video":{"url":"media/main.m3u8","pic":"/cover.jpg"}}'><video></video></div>` +
+    '<iframe src="https://player.example/embed/?src=../movie.mp4"></iframe>' +
+    '<iframe hidden src="https://hidden.example/frame"></iframe>' +
+    '<iframe src="https://www.youtube.com/embed/sample?src=https://wrong.test/clip.mp4"></iframe>' +
+    '<aside><iframe src="https://ads.example/embed?src=/ad.mp4"></iframe></aside>' +
+    '<article><div data-mp4="/other-post.mp4"></div></article>' +
+    '<script type="application/json">{"recommendations":["https://ad.test/preload.mp4"]}</script></article>');
+  assert.deepEqual(embedded.items.map(i=>i.url),['https://forum.test/posts/media/main.m3u8','https://player.example/movie.mp4']);
+  assert.equal(embedded.items[0].thumbnail,'https://forum.test/cover.jpg');
+  assert.deepEqual(embedded.frameURLs,['https://player.example/embed/?src=../movie.mp4']);
+  const playlist = '<div class="player"><video></video><script type="text/plain">var player_aaaa = ' +
+    '{"url":"/show/main.m3u8","encrypt":"0","poster":{"type":"jpeg"}};</script></div>';
+  const sidebar = '<aside><script type="text/plain">var player_aaaa = {"url":"/wrong.mp4"};</script></aside>';
+  const mac = await scan('https://forum.test/posts/9','<article>' + playlist + sidebar + '</article>');
+  assert.deepEqual(mac.items.map(i=>i.url),['https://forum.test/show/main.m3u8']);
+  assert.deepEqual((await scan('https://forum.test/posts/9',playlist+'<aside><video></video></aside>')).items,[]);
+  assert.deepEqual((await scan('https://forum.test/posts/9',playlist.replace('"0"','"2"'))).items,[]);
   const hints = result => result.resources.map(r=>resourceFromLink(r.url,r)).filter(Boolean);
   const mkv = await scan('https://forum.test/t/3','<article><video><source src="/clip" type="video/x-matroska"></video><a href="/other.mkv">附件</a></article>');
   assert.equal(mkv.items[0].format,'mkv');

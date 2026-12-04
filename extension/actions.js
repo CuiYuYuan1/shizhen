@@ -124,6 +124,19 @@ export async function scanActiveTab() {
       const post = await blueskyMedia(url.href);
       if (post) return {...clean({...post,sourceURL:url.href},result.resources), page};
     }
+    if (result.frameURLs?.length && !result.items.some(item => item.kind === 'video')) {
+      let frames = [];
+      try {
+        frames = await chrome.scripting.executeScript({
+          target:{tabId:tab.id,allFrames:true}, func:scanPage, args:[resourceSuffixes,result.frameURLs]
+        });
+      } catch { /* An embedded frame may have navigated or its origin may be restricted. */ }
+      if (frames.some(frame => frame.frameId === 0 && frame.documentId === page.documentId)) {
+        const videos = frames.filter(frame => frame.frameId !== 0 && result.frameURLs.includes(frame.result?.pageUrl))
+          .flatMap(frame => frame.result.items.filter(item => item.kind === 'video'));
+        if (videos.length) return {...clean({...result, items:[...videos,...result.items],hint:''}),page};
+      }
+    }
   }
   return {...clean(result), page};
 }
