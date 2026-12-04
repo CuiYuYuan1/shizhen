@@ -87,9 +87,18 @@ test('真实扩展：镜头检测状态、提示词目标、语音转录提示�
     assert.equal(request.headers().authorization,'Bearer workbench-key');
     if (path === '/v1/models') return route.fulfill({json:{data:[{id:'vision-a'}]}});
     if (path === '/v1/audio/transcriptions') {
-      const body = request.postDataBuffer().toString('latin1');
-      assert.match(body,/name="model"\r\n\r\ngpt-transcribe\r\n/);
-      assert.match(body,/name="file"; filename="speech\.m4a"\r\nContent-Type: audio\/mp4/);
+      const form = await new Response(request.postDataBuffer(),{headers:request.headers()}).formData();
+      assert.equal(form.get('model'),'gpt-transcribe');
+      const file = form.get('file');
+      assert.ok(file instanceof File && file.size > 0);
+      const header = Buffer.from(await file.slice(0,64).arrayBuffer());
+      if (header.toString('ascii',0,4) === 'OggS') {
+        assert.ok(header.includes('OpusHead'));
+        assert.deepEqual([file.name,file.type],['speech.ogg','audio/ogg']);
+      } else {
+        assert.equal(header.toString('ascii',4,8),'ftyp');
+        assert.deepEqual([file.name,file.type],['speech.m4a','audio/mp4']);
+      }
       calls.push('transcribe');
       return route.fulfill({json:{text:transcript}});
     }

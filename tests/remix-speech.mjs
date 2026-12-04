@@ -198,8 +198,15 @@ test('真实 Chrome 用 mediabunny 抽出单声道低码率音轨，经 OpenAI �
     }
   })(name);
   const page = await openPage();
+  const supportsAAC = await page.evaluate(async () => {
+    const {canEncodeAudio} = await import('/extension/vendor/mediabunny.min.mjs');
+    return canEncodeAudio('aac',{numberOfChannels:1,sampleRate:48000,bitrate:32000});
+  });
+  const format = supportsAAC ? {name:'speech.m4a',type:'audio/mp4',codec:'aac'} :
+    {name:'speech.ogg',type:'audio/ogg',codec:'opus'};
   const lecture = await page.evaluate(extract,'lecture.mp4');
-  assert.deepEqual([lecture.name,lecture.seconds,lecture.channels],['speech.m4a',1500,1]);
+  assert.deepEqual([lecture.name,lecture.type,lecture.codec,lecture.seconds,lecture.channels],
+    [format.name,format.type,format.codec,1500,1]);
   assert.ok(Math.abs(lecture.duration - 1500) < 0.5 && lecture.size <= 12 * 1024 ** 2,JSON.stringify(lecture));
   // Chromium builds without an AAC encoder fall back to Opus in Ogg.
   const noAAC = await openPage(() => {
@@ -259,14 +266,14 @@ test('真实 Chrome 用 mediabunny 抽出单声道低码率音轨，经 OpenAI �
   assert.equal(result.muteSpeech,null,'a clip without audio offers frames only');
   const {extracted} = result;
   assert.deepEqual([extracted.name,extracted.type,extracted.channels,extracted.codec,extracted.video,extracted.seconds],
-    ['speech.m4a','audio/mp4',1,'aac',false,6]);
+    [format.name,format.type,1,format.codec,false,6]);
   assert.ok(extracted.size > 1000 && extracted.size <= 12 * 1024 ** 2);
   assert.ok(Math.abs(extracted.duration - 6) < 0.2,String(extracted.duration));
   assert.deepEqual([result.stopped,result.disposed],['AbortError','AbortError']);
   assert.deepEqual(result.stages,['transcribe','analyze','generate']);
   const [transcription,analysis,generation] = result.requests;
   assert.deepEqual(transcription,{url:'https://api.openai.com/v1/audio/transcriptions',model:'gpt-transcribe',
-    name:'speech.m4a',type:'audio/mp4',size:extracted.size});
+    name:format.name,type:format.type,size:extracted.size});
   assert.equal(analysis.url,'https://api.openai.com/v1/responses');
   assert.match(analysis.content[0],/^采样说明：视频时长 6\.00 秒[\s\S]*全片语音转录（自动识别，没有时间戳，可能有误）：\n欢迎来到厨房。$/);
   assert.match(generation.instructions,/Sora、Veo/);

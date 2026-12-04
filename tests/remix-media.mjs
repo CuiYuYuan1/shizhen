@@ -14,8 +14,12 @@ const browser = await chromium.launch({executablePath:process.env.CHROME_BIN || 
 try {
   const ff = (...args) => execFileSync('ffmpeg',['-nostdin','-v','error','-y',...args],{cwd:dir});
   ff('-f','lavfi','-i','color=red:s=1920x1080','-frames:v','1','visual.jpg');
-  ff('-f','lavfi','-i','color=red:s=160x100:r=10:d=1','-f','lavfi','-i','color=blue:s=160x100:r=10:d=1',
-    '-filter_complex','[0:v][1:v]concat=n=2:v=1:a=0','-c:v','libx264','-pix_fmt','yuv420p','clip.mp4');
+  ff('-f','lavfi','-i','color=red:s=160x100:r=10:d=2','-vf',"drawbox=color=blue:t=fill:enable='gte(n,10)'",
+    '-c:v','libx264','-pix_fmt','yuv420p','clip.mp4');
+  const expectedColors = [0.5,1.5].map(time => [...ff('-ss',String(time),'-i','clip.mp4','-frames:v','1',
+    '-vf','scale=1:1','-pix_fmt','rgb24','-f','rawvideo','-')]);
+  assert.ok(expectedColors[0][0] > 200 && expectedColors[0][2] < 30 && expectedColors[1][2] > 200 && expectedColors[1][0] < 30,
+    'FFmpeg must decode red at 0.50s and blue at 1.50s: ' + JSON.stringify(expectedColors));
   const scenes = [['red',300],['lime',4],['yellow',290],['blue',6]];
   ff(...scenes.flatMap(([color,duration]) => ['-f','lavfi','-i',`color=${color}:s=160x100:r=1:d=${duration}`]),
     '-filter_complex','[0:v][1:v][2:v][3:v]concat=n=4:v=1:a=0','-c:v','libx264','-g','5','-pix_fmt','yuv420p','long.mp4');
@@ -86,7 +90,8 @@ try {
     assert.equal(name,'storyboard.jpg');
     assert.match(desc,/原片为横屏 160 × 100/);
     assert.match(desc,/0.50s、1.50s/);
-    assert.ok(first[0] > 200 && first[2] < 30 && last[2] > 200 && last[0] < 30,'Two sampled timestamps must show different scenes');
+    assert.ok(first[0] > 200 && first[2] < 30 && last[2] > 200 && last[0] < 30,
+      'Storyboard colors must match the source. ' + JSON.stringify({expectedColors,remote:board[0],local:board[1]}));
   }
   const long = await page.evaluate(async () => {
     const {videoSamplingPlan,prepareLocalRemix} = remix;

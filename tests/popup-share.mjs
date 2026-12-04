@@ -107,12 +107,17 @@ try {
   await cdp.send('Extensions.triggerAction', {id, targetId:targetInfos.find(t => t.url === page.url()).targetId});
   const toolbar = await until(async () => (await cdp.send('Target.getTargets')).targetInfos.find(t => t.url === popupURL), 'toolbar popup');
   const {sessionId} = await cdp.send('Target.attachToTarget', {targetId:toolbar.targetId, flatten:false});
+  // The popup target exists before its module has bound the form and finished the initial scan.
+  await until(() => evalPopup(cdp, sessionId, `document.querySelector('#media')?.getAttribute('aria-busy') === 'false'`), 'initial toolbar scan');
+  await evalPopup(cdp, sessionId, `document.querySelector('.link-lookup summary').click()`);
+  const shortRequests = requests.filter(r => r.host === 'b23.tv' && r.path === '/AbCdEfG').length;
   const [behind] = await Promise.all([context.waitForEvent('page'), evalPopup(cdp, sessionId, `(() => {
     document.querySelector('#post-link').value = '【晒图-哔哩哔哩】 https://b23.tv/AbCdEfG';
-    document.querySelector('#link-form').requestSubmit();
+    document.querySelector('#lookup').click();
     return true;
   })()`)]);
   await behind.waitForURL(video);
+  assert.equal(requests.filter(r => r.host === 'b23.tv' && r.path === '/AbCdEfG').length, shortRequests + 1);
   await until(() => evalPopup(cdp, sessionId, `document.querySelector('#message').textContent === '已在新标签页打开 B 站页面。'`), 'explanation in the toolbar popup');
   assert.ok((await cdp.send('Target.getTargets')).targetInfos.some(t => t.targetId === toolbar.targetId), 'the toolbar popup stays open');
   assert.equal(await page.evaluate(() => document.visibilityState), 'visible', 'the current page stays in front');

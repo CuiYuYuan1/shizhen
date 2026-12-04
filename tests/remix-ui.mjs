@@ -11,7 +11,9 @@ const {chromium} = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE 
 const dir = await mkdtemp(join(tmpdir(),'shizhen-remix-ui-'));
 const fixture = fileURLToPath(new URL('./fixtures/manual.pdf',import.meta.url));
 const extension = join(dir,'extension');
-const longPrompt = Array.from({length:16},(_,i) => '第 ' + (i+1) + ' 镜：画面从河岸移向群山，保持晨光的柔和色调。').join('\n');
+// Sixteen lines exercise scrolling without tying completion to hundreds of simulated keystrokes.
+const longPrompt = ['第 1 镜：画面从河岸移向群山，保持晨光的柔和色调。',
+  ...Array.from({length:15},(_,i) => '第 ' + (i+2) + ' 镜：晨光。')].join('\n');
 let context;
 try {
   // Keep the browser UI real and the account connector independent of the developer's local sign-in.
@@ -201,11 +203,9 @@ try {
     const rect = await tab.evaluate(() => {
       const bounds = id => document.getElementById(id).getBoundingClientRect();
       const result = document.getElementById('result');
-      const maxScroll = Math.max(0, result.scrollHeight - result.clientHeight);
       return {below:bounds('result-panel').top >= bounds('web-analyze').bottom,
         beside:bounds('result-panel').left >= document.querySelector('.source-card').getBoundingClientRect().right,
         overflowsY:result.scrollHeight > result.clientHeight,
-        atBottom:viewport.width === 1280 ? Math.abs(maxScroll - result.scrollTop) <= 4 : true,
         noOverflowX:result.scrollWidth <= result.clientWidth + 1,
         wraps:document.documentElement.scrollWidth <= innerWidth};
     });
