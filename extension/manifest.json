@@ -1,22 +1,17 @@
 {
   "manifest_version": 3,
   "name": "拾帧 · 帖子媒体下载",
-  "version": "1.4.1",
+  "version": "1.12.5",
   "minimum_chrome_version": "122",
-  "description": "保存网页中的图片、视频、音频以及 PDF、Word 和 Excel 附件。",
-  "permissions": ["activeTab", "scripting", "downloads", "storage", "offscreen"],
-  "host_permissions": ["https://cdn.syndication.twimg.com/*", "https://www.bilibili.com/*", "https://m.bilibili.com/*", "https://bilibili.com/*"],
-  "optional_host_permissions": ["https://*/*", "http://*/*"],
+  "description": "保存网页图片、视频、音频和文档，用 ChatGPT、火山或 DeepSeek 分析素材并生成创作提示词。",
+  "permissions": ["activeTab", "scripting", "downloads", "storage", "unlimitedStorage", "offscreen", "nativeMessaging"],
+  "host_permissions": ["http://*/*", "https://*/*"],
   "action": {"default_title": "拾帧 · 下载当前帖子媒体", "default_popup": "popup.html"},
   "background": {"service_worker": "inline-worker.js", "type": "module"},
+  "options_ui": {"page": "options.html", "open_in_tab": true},
   "content_scripts": [{
-    "matches": [
-      "https://x.com/*", "https://www.x.com/*", "https://mobile.x.com/*",
-      "https://twitter.com/*", "https://www.twitter.com/*", "https://mobile.twitter.com/*",
-      "https://bsky.app/*", "https://reddit.com/*", "https://www.reddit.com/*", "https://old.reddit.com/*",
-      "https://bilibili.com/*", "https://www.bilibili.com/*", "https://m.bilibili.com/*"
-    ],
-    "js": ["link-formats.js", "inline-target.js", "inline.js"],
+    "matches": ["http://*/*", "https://*/*"],
+    "js": ["resource-log.js", "site-rules.js", "link-formats.js", "note-images.js", "baidu-search.js", "inline-target.js", "inline.js"],
     "run_at": "document_idle"
   }],
   "icons": {"16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png"},

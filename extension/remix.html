@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>做同款 · 拾帧</title>
+  <link rel="stylesheet" href="popup.css">
+  <link rel="stylesheet" href="remix.css">
+  <script type="module" src="remix.js"></script>
+</head>
+<body>
+  <header class="brandbar">
+    <div class="brandbar-left">
+      <span class="brand"><span class="brand-mark" aria-hidden="true"><i></i></span>拾帧</span>
+      <span class="breadcrumb" aria-hidden="true">/</span><span class="crumb-current">做同款</span>
+    </div>
+  </header>
+  <main>
+    <div class="studio-hero">
+      <h1>做同款</h1>
+    </div>
+    <div id="workspace" hidden>
+      <div class="workspace-grid">
+        <section class="card source-card" aria-labelledby="source-heading">
+          <header class="card-header">
+            <div class="card-title-group">
+              <span class="card-dot" aria-hidden="true"></span>
+              <h2 id="source-heading">参考素材</h2>
+            </div>
+            <div class="card-header-actions">
+              <button type="button" id="spider-toggle" class="spider-toggle" aria-pressed="true" title="光丝蜘蛛巡检动效：已开启">
+                <svg viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="6.2" r="2.1"/><ellipse cx="9" cy="11.4" rx="2.7" ry="3.2"/><path d="M6.8 6.4 3 3.6M11.2 6.4 15 3.6M6.4 8.2 2 8.2M11.6 8.2 16 8.2M6.5 10.2 2.4 12.6M11.5 10.2 15.6 12.6M7.2 12.6 4.2 16M10.8 12.6 13.8 16"/></svg>
+              </button>
+              <span id="kind" class="kind"></span>
+            </div>
+          </header>
+          <figure class="preview-stage">
+            <div class="hud-reticle" aria-hidden="true">
+              <span class="hud-corner tl"></span>
+              <span class="hud-corner tr"></span>
+              <span class="hud-corner bl"></span>
+              <span class="hud-corner br"></span>
+              <span class="hud-badge"><i></i>视觉解析中</span>
+              <span class="hud-coords"></span>
+            </div>
+            <canvas id="spider-canvas" class="spider-canvas" aria-hidden="true"></canvas>
+            <div id="preview" class="preview">
+              <span id="format" class="file-type"></span>
+              <img id="picture" alt="准备发送的参考图" hidden>
+              <div id="frame-deck" class="frame-deck" hidden>
+                <div id="deck-collapsed" class="deck-collapsed">
+                  <div id="photo-stack" class="photo-stack" role="button" tabindex="0" aria-label="展开全部取样画面"></div>
+                  <button type="button" id="deck-expand" class="stack-pill"><span class="pill-verb">展开</span><strong id="deck-count"></strong></button>
+                </div>
+                <div id="deck-gallery" class="deck-gallery" hidden>
+                  <div class="deck-gallery-bar">
+                    <span id="deck-gallery-title" class="deck-gallery-title"></span>
+                    <button type="button" id="deck-collapse" class="stack-pill">收起</button>
+                  </div>
+                  <div id="deck-grid" class="deck-grid"></div>
+                </div>
+              </div>
+            </div>
+            <figcaption class="visually-hidden">
+              <strong id="filename"></strong>
+              <p id="description"></p>
+            </figcaption>
+          </figure>
+          <div id="video-tools" class="block" hidden>
+            <div id="storyboard-tabs" role="tablist" aria-label="视频分析范围"></div>
+            <p id="video-coverage" class="hint"></p>
+            <p id="video-speech" class="hint" role="status"></p>
+          </div>
+          <div id="local-picker" class="block local-picker" hidden>
+            <label for="local-file">选择本地文件</label>
+            <input id="local-file" type="file" accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.mkv,.flac,.opus,.heic,.heif,.tiff">
+          </div>
+          <div id="progress-block" class="block progress-block" data-state="idle">
+            <div class="section-line">
+              <h2>分析步骤</h2>
+              <span id="counter" class="visually-hidden" role="status"></span>
+            </div>
+            <progress id="progress" class="visually-hidden" max="4" value="0" aria-label="已完成的分析步骤"></progress>
+            <div class="progress-rail" aria-hidden="true">
+              <div id="progress-fill" class="progress-fill"></div>
+            </div>
+            <ol id="steps"></ol>
+            <p id="video-run-status" class="hint" role="status"></p>
+          </div>
+        </section>
+        <section class="card channel-card" aria-labelledby="channel-heading">
+          <header class="card-header">
+            <div class="card-title-group">
+              <span class="card-dot accent-indigo" aria-hidden="true"></span>
+              <h2 id="channel-heading">分析渠道</h2>
+            </div>
+            <span class="card-chip" aria-hidden="true">AI INFERENCE</span>
+          </header>
+          <div class="block channel-body">
+            <div class="target-field">
+              <label for="prompt-target">提示词目标</label>
+              <select id="prompt-target" aria-describedby="target-hint"><option value="zh">通用中文</option></select>
+              <p id="target-hint" class="hint">切换目标会保留分析结果，只重新生成提示词。</p>
+            </div>
+            <div id="channels" role="tablist" aria-label="选择接入方式">
+              <button id="web-tab" role="tab" type="button" aria-selected="true" aria-controls="web-panel">网页版</button>
+              <button id="api-tab" role="tab" type="button" aria-selected="false" aria-controls="api-panel" tabindex="-1">API</button>
+            </div>
+            <section id="web-panel" role="tabpanel" aria-labelledby="web-tab">
+              <div class="web-channel-bar">
+                <div id="web-provider" class="providers web-providers" role="tablist" aria-label="网页版供应商"></div>
+                <p id="web-analysis-model" class="model-pill" hidden></p>
+              </div>
+              <div id="web-settings" class="provider-settings" role="tabpanel">
+                <span id="account-status" class="visually-hidden" role="status"></span>
+                <button type="button" id="web-analyze" class="primary" disabled>检测账号…</button>
+              </div>
+            </section>
+            <section id="api-panel" role="tabpanel" aria-labelledby="api-tab" hidden>
+              <div id="api-provider" class="providers" role="tablist" aria-label="API 供应商"></div>
+              <div id="api-settings" class="provider-settings" role="tabpanel">
+                <code id="api-url"></code>
+                <div class="field-label">
+                  <label for="api-key" id="key-label">API Key</label>
+                  <button type="button" id="clear-key" class="quiet" hidden>清除 Key</button>
+                </div>
+                <input id="api-key" type="password" maxlength="1024" autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="key-hint">
+                <p class="hint" id="key-hint">输入 Key 后自动加载模型。已验证的 Key 仅保留在本次浏览器会话中。</p>
+                <div class="field-label">
+                  <label for="model">模型</label>
+                  <button id="refresh-models" class="quiet" type="button" disabled>刷新模型列表</button>
+                </div>
+                <select id="model" disabled aria-describedby="models-status"><option value="">请先输入 API Key</option></select>
+                <p id="models-status" class="hint" role="status"></p>
+                <p class="scope visually-hidden" id="api-scope"></p>
+                <button type="button" id="api-analyze" class="primary api-submit" disabled>开始分析</button>
+              </div>
+            </section>
+            <div class="feedback">
+              <p id="status" class="visually-hidden" role="status"></p>
+              <p id="error" role="alert" hidden></p>
+            </div>
+            <div class="recovery">
+              <button id="cancel" type="button" hidden>停止</button>
+              <button id="retry-prepare" type="button" hidden>重新准备素材</button>
+              <button id="grant" type="button" hidden>允许读取素材并重试</button>
+            </div>
+            <div id="thinking-panel" class="thinking-panel" hidden aria-live="polite">
+              <p class="thinking-wave" aria-label="正在思考中">
+                <span class="think-dot" aria-hidden="true"></span>
+                <span class="think-char" style="--i:0" aria-hidden="true">T</span><span class="think-char" style="--i:1" aria-hidden="true">h</span><span class="think-char" style="--i:2" aria-hidden="true">i</span><span class="think-char" style="--i:3" aria-hidden="true">n</span><span class="think-char" style="--i:4" aria-hidden="true">k</span><span class="think-char" style="--i:5" aria-hidden="true">.</span><span class="think-char" style="--i:6" aria-hidden="true">.</span><span class="think-char" style="--i:7" aria-hidden="true">.</span>
+              </p>
+            </div>
+            <section id="result-panel" aria-labelledby="result-heading" hidden>
+              <div class="section-line result-header">
+                <h2 id="result-heading" class="visually-hidden">创作提示词</h2>
+                <p id="working-wave" class="thinking-wave working-wave" hidden aria-label="正在输出提示词">
+                  <span class="think-dot" aria-hidden="true"></span>
+                  <span class="think-char" style="--i:0" aria-hidden="true">W</span><span class="think-char" style="--i:1" aria-hidden="true">o</span><span class="think-char" style="--i:2" aria-hidden="true">r</span><span class="think-char" style="--i:3" aria-hidden="true">k</span><span class="think-char" style="--i:4" aria-hidden="true">i</span><span class="think-char" style="--i:5" aria-hidden="true">n</span><span class="think-char" style="--i:6" aria-hidden="true">g</span><span class="think-char" style="--i:7" aria-hidden="true">.</span><span class="think-char" style="--i:8" aria-hidden="true">.</span><span class="think-char" style="--i:9" aria-hidden="true">.</span>
+                </p>
+                <button type="button" id="copy-result" aria-live="polite">复制提示词</button>
+              </div>
+              <p id="result" tabindex="-1"></p>
+            </section>
+          </div>
+        </section>
+      </div>
+      <section id="history-panel" class="card history-card" aria-labelledby="history-heading">
+        <header class="card-header">
+          <div class="card-title-group">
+            <span class="card-dot" aria-hidden="true"></span>
+            <h2 id="history-heading">提示词记录</h2>
+            <span id="history-count" class="card-chip" hidden></span>
+          </div>
+          <button type="button" id="history-clear" class="quiet" hidden>清空全部</button>
+        </header>
+        <div class="block">
+          <p id="history-empty" class="hint">生成的提示词会自动保存在本机浏览器中，最多保留 50 条。</p>
+          <ol id="history-list" class="history-list"></ol>
+          <p id="history-status" class="hint" role="status"></p>
+        </div>
+      </section>
+    </div>
+    <p id="initial" role="status">正在读取所选素材…</p>
+  </main>
+</body>
+</html>

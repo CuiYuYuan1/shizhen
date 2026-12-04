@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createServer} from 'node:https';
 import { evalPopup, until } from './support/toolbar.mjs';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, writeFile, rm, mkdir } from 'node:fs/promises';
@@ -38,7 +39,7 @@ const files = { ...documents, 'blocked.pdf':'text/html', 'song.mp3':'audio/mpeg'
 function ff(...args) {
   execFileSync('ffmpeg', ['-nostdin','-loglevel','error','-y',...args], {cwd:dir});
 }
-let context;
+let context,server;
 try {
   await mkdir(downloads);
   await mkdir(join(dir,'profile','Default'),{recursive:true});
@@ -57,33 +58,39 @@ try {
     await writeFile(join(dir,name),await readFile(new URL('./fixtures/' + name,import.meta.url)));
   }
   await writeFile(join(dir,'blocked.pdf'),'<!doctype html><title>Sign in</title><p>This is not a PDF.</p>');
-  context = await chromium.launchPersistentContext(join(dir,'profile'), {
-    executablePath:process.env.CHROME_BIN || undefined, channel:process.env.CHROME_BIN ? undefined : 'chromium',
-    headless:true, acceptDownloads:true, ignoreDefaultArgs:['--disable-extensions'],
-    args:['--enable-unsafe-extension-debugging'], downloadsPath:downloads
-  });
-  const cdp = await context.browser().newBrowserCDPSession();
-  const {id} = await cdp.send('Extensions.loadUnpacked',{path:extension});
-  assert.ok(id);
-  await context.route('**/*', async route => {
-    const u = route.request().url();
-    if (u === biliPage) return route.fulfill({contentType:'text/html',body:biliHTML});
-    if (u === source) return route.fulfill({contentType:'text/html',body:pageHTML});
-    if (!u.startsWith('http')) return route.continue();
-    const mediaBase = [cdn,biliCDN].find(base => u.startsWith(base));
-    const name = u === fileURL('budget.xlsx') ? 'budget.xlsx' : mediaBase && u.slice(mediaBase.length);
-    if (!Object.hasOwn(files,name)) return route.abort();
-    const bytes = await readFile(join(dir,name));
-    const req = route.request().headers().range?.match(/^bytes=(\d+)-(\d*)$/);
-    const headers = {'Content-Type':files[name], 'Accept-Ranges':'bytes', 'Access-Control-Allow-Origin':'*','Access-Control-Expose-Headers':'Content-Range,Accept-Ranges,Content-Length'};
-    if (req) {
-      const start = Number(req[1]), end = Math.min(bytes.length-1,req[2] ? Number(req[2]) : Infinity);
-      if (start >= bytes.length) return route.fulfill({status:416,headers:{'Content-Range':'bytes */'+bytes.length}});
+  // Offscreen downloads outlive popup pages and read from a real HTTP server.
+  execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=localhost',
+    '-keyout',join(dir,'key.pem'),'-out',join(dir,'cert.pem')],{stdio:'ignore'});
+  const cert=await readFile(join(dir,'cert.pem'));
+  const {X509Certificate,createHash}=await import('node:crypto');
+  const spki=createHash('sha256').update(new X509Certificate(cert).publicKey.export({type:'spki',format:'der'})).digest('base64');
+  server=createServer({key:await readFile(join(dir,'key.pem')),cert},async(req,res)=>{
+    const u='https://'+req.headers.host+req.url;
+    if(u===source||u===biliPage){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'}).end(u===source?pageHTML:biliHTML);return}
+    const base=[cdn,biliCDN].find(b=>u.startsWith(b));
+    const name=u===fileURL('budget.xlsx')?'budget.xlsx':base&&u.slice(base.length);
+    if(!Object.hasOwn(files,name)){res.writeHead(404).end();return}
+    const bytes=await readFile(join(dir,name));
+    const range=req.headers.range?.match(/^bytes=(\d+)-(\d*)$/);
+    const headers={'Content-Type':files[name],'Accept-Ranges':'bytes','Access-Control-Allow-Origin':'*','Access-Control-Expose-Headers':'Content-Range,Accept-Ranges,Content-Length'};
+    if(range){
+      const start=Number(range[1]),end=range[2]?Math.min(Number(range[2]),bytes.length-1):bytes.length-1;
+      if(start>end){res.writeHead(416,{'Content-Range':'bytes */'+bytes.length}).end();return}
       headers['Content-Range']='bytes '+start+'-'+end+'/'+bytes.length;
-      return route.fulfill({status:206,headers,body:bytes.subarray(start,end+1)});
+      res.writeHead(206,headers).end(bytes.subarray(start,end+1));return;
     }
-    return route.fulfill({headers,body:bytes});
+    res.writeHead(200,{...headers,'Content-Length':bytes.length}).end(bytes);
   });
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const hosts=[source,cdn,biliPage,biliCDN].map(u=>'MAP '+new URL(u).host+' 127.0.0.1:'+server.address().port).join(',');
+  context = await chromium.launchPersistentContext(join(dir,'profile'), {
+    executablePath:process.env.CHROME_BIN || undefined,channel:process.env.CHROME_BIN ? undefined : 'chromium',
+    headless:true,acceptDownloads:true,ignoreDefaultArgs:['--disable-extensions'],downloadsPath:downloads,
+    args:['--enable-unsafe-extension-debugging','--no-proxy-server','--host-resolver-rules='+hosts,'--ignore-certificate-errors-spki-list='+spki]
+  });
+  const cdp=await context.browser().newBrowserCDPSession();
+  const {id}=await cdp.send('Extensions.loadUnpacked',{path:extension});
+  assert.ok(id);
   const tab=context.pages()[0];
   await tab.goto(source);
   const tabs=await cdp.send('Target.getTargets',{filter:[{type:'tab',exclude:false},{exclude:true}]});
@@ -106,22 +113,20 @@ try {
       console.log('The toolbar recognized the PDF in Chrome’s PDF viewer.');
       continue;
     }
-    const [job] = await Promise.all([
-      context.waitForEvent('page',{timeout:8000}),
-      evalPopup(cdp,sessionId,`document.querySelector('button[aria-label="下载 ${label}"]').click();true`)
-    ]);
-    await job.waitForURL('chrome-extension://'+id+'/download.html#*',{timeout:8000});
-    await job.waitForFunction(() => ['reveal','retry','grant'].some(id=>!document.getElementById(id).hidden),{},{timeout:35_000});
+    const pageCount=context.pages().length;
+    const worker=context.serviceWorkers()[0];
+    const action = text => 'button[aria-label="'+text+' '+label+'"]';
+    await evalPopup(cdp,sessionId,`document.querySelector(${JSON.stringify(action('下载'))}).click();true`);
+    const endLabel = name==='blocked.pdf'?'重试下载':'重新下载';
+    await until(()=>evalPopup(cdp,sessionId,`Boolean(document.querySelector(${JSON.stringify(action(endLabel))}))`),'background save: '+label);
+    assert.equal(context.pages().length,pageCount,'downloading must leave the browsing tabs unchanged');
+    await cdp.send('Target.closeTarget',{targetId:popup.targetId});
     if (name==='blocked.pdf') {
-      assert.equal(await job.locator('#retry').isVisible(),true);
-      assert.equal(await job.locator('#reveal').isVisible(),false);
-      const saved = await job.evaluate(()=>chrome.downloads.search({filenameRegex:'blocked[.]pdf$'}));
+      const saved = await worker.evaluate(()=>chrome.downloads.search({filenameRegex:'blocked[.]pdf$'}));
       assert.equal(saved.length,0);
-      await job.close();
       continue;
     }
-    assert.equal(await job.locator('#reveal').isVisible(),true,await job.locator('#status').innerText()+' '+await job.locator('#detail').innerText());
-    const records=await job.evaluate(()=>chrome.downloads.search({state:'complete',limit:20,orderBy:['-startTime']}));
+    const records=await worker.evaluate(()=>chrome.downloads.search({state:'complete',limit:20,orderBy:['-startTime']}));
     const completed=records.find(r=>basename(r.filename).includes(label) && r.state==='complete');
     assert.ok(completed,'download record for '+label+'; got '+JSON.stringify(records.map(r=>[r.filename,r.state,r.mime])));
     assert.ok(resolve(completed.filename).startsWith(resolve(downloads)+sep));
@@ -141,10 +146,11 @@ try {
       assert.deepEqual([...png.subarray(0,8)],[137,80,78,71,13,10,26,10]);
       console.log('Finder Quick Look thumbnail:',basename(completed.filename),png.length,'bytes');
     }
-    console.log('Toolbar → task → downloads.complete:',basename(completed.filename),completed.fileSize,'bytes');
-    await job.close();
+    console.log('Toolbar → background → downloads.complete:',basename(completed.filename),completed.fileSize,'bytes');
   }
 } finally {
   if(context) await context.close();
+  server?.closeAllConnections();
+  if(server?.listening) await new Promise(resolve=>server.close(resolve));
   await rm(dir,{recursive:true,force:true});
 }

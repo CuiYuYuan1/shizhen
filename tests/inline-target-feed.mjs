@@ -48,5 +48,39 @@ try {
     assert.equal(result.onlyVideo,true,source);
   }
   assert.equal((await target('parent')).postURL,'https://x.com' + outer);
-  console.log('Feed cards: anonymous timeline quote and all three public-profile permalink forms passed.');
+  const note = 'https://www.xiaohongshu.com/explore/1234567890abcdef12345678';
+  body = '<div id="noteContainer"><div class="xgplayer"><video id="note"></video></div>' +
+    '<div class="note-item"><div class="xgplayer"><video id="tile"></video></div></div></div>';
+  await page.goto(note);
+  await page.addScriptTag({path:file});
+  await page.locator('video').evaluateAll(videos => {
+    for (const video of videos) video.srcObject = document.createElement('canvas').captureStream();
+  });
+  const selected = await target('note');
+  assert.equal(selected.src,'');
+  assert.equal(selected.postURL,note);
+  await assert.rejects(target('tile'),/没有可导出/);
+  await page.evaluate(() => history.replaceState(null,'','/explore'));
+  await assert.rejects(target('note'),/没有可导出/);
+  await page.evaluate(async () => {
+    window.chrome.runtime = {id:'test',onMessage:{addListener() {}}};
+    window.chrome.storage={local:{get:async()=>({shizhenSettings:{inlineScope:'all',inlineDisplay:'always'}})},onChanged:{addListener(){}}};
+    const video = document.getElementById('note');
+    const canvas = document.createElement('canvas');
+    video.muted = true;
+    video.srcObject = canvas.captureStream(10);
+    const ctx = canvas.getContext('2d');
+    const draw = setInterval(() => ctx.fillRect(0,0,20,20),80);
+    await video.play();
+    window.stopDrawing = () => clearInterval(draw);
+  });
+  await page.addScriptTag({path:fileURLToPath(new URL('../extension/site-rules.js',import.meta.url))});
+  await page.addScriptTag({path:fileURLToPath(new URL('../extension/inline.js',import.meta.url))});
+  const button = page.getByRole('button',{name:'下载这个视频',exact:true});
+  assert.equal(await button.count(),0);
+  await page.evaluate(url => history.pushState(null,'',url),note);
+  await button.waitFor({state:'visible',timeout:4000});
+  assert.equal(await button.count(),1);
+  await page.evaluate(() => window.stopDrawing());
+  console.log('Verified X quote targets and Xiaohongshu prerecorded-note stream ownership.');
 } finally { await browser.close(); }

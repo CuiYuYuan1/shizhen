@@ -10,7 +10,7 @@
   }
 
   const fileFormats = {
-    image: {jpeg:['image/jpeg'], png:['image/png'], gif:['image/gif'], webp:['image/webp'], avif:['image/avif'],
+    image: {jpeg:['image/jpeg','image/jpg','image/pjpeg'], png:['image/png','image/x-png'], gif:['image/gif'], webp:['image/webp'], avif:['image/avif'],
       bmp:['image/bmp','image/x-ms-bmp'], tiff:['image/tiff'], heic:['image/heic','image/heic-sequence'], heif:['image/heif','image/heif-sequence']},
     video: {mp4:['video/mp4'], mov:['video/quicktime'], m4v:['video/x-m4v'], webm:['video/webm'],
       mkv:['video/x-matroska','video/matroska'], hls:['application/vnd.apple.mpegurl','application/x-mpegurl']},
@@ -18,7 +18,11 @@
       wav:['audio/wav','audio/x-wav','audio/vnd.wave'], ogg:['audio/ogg','application/ogg'], opus:['audio/opus'], flac:['audio/flac','audio/x-flac']},
     document: {pdf:['application/pdf'], doc:['application/msword'], xls:['application/vnd.ms-excel'],
       docx:['application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
-      xlsx:['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']}
+      xlsx:['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'], ppt:['application/vnd.ms-powerpoint'],
+      pptx:['application/vnd.openxmlformats-officedocument.presentationml.presentation'],csv:['text/csv','application/csv','text/x-csv'],txt:['text/plain']},
+    archive: {zip:['application/zip','application/x-zip-compressed']},
+    file: {epub:['application/epub+zip'],'7z':['application/x-7z-compressed'],psd:['image/vnd.adobe.photoshop','image/x-photoshop','application/vnd.adobe.photoshop'],
+      svg:['image/svg+xml'],rar:['application/vnd.rar','application/x-rar-compressed'],json:['application/json'],md:['text/markdown','text/x-markdown']}
   };
   const aliases = {jpg:'jpeg', jpe:'jpeg', tif:'tiff', oga:'ogg'};
   const bySuffix = new Map(), byMime = new Map();
@@ -33,25 +37,71 @@
     bySuffix.set(alias, bySuffix.get(format));
   }
   const resourceSuffixes = [...bySuffix.keys()];
-  const kindLabels = {image:'图片', video:'视频', audio:'音频', document:'文档'};
+  const kindLabels = {image:'图片', video:'视频', audio:'音频', document:'文档',archive:'压缩包',file:'附件'};
 
-  function resourceFromLink(value, {name='', mime='', label='', kind=''} = {}) {
+  function safeFileExtension(ext) {
+    return typeof ext === 'string' && /^[a-z0-9]{1,16}$/.test(ext) &&
+      !/^(?:html?|xhtml|php\d*|aspx?|jsp|cgi|css|scss|less|[cm]?js|jsx|tsx?|wasm|svgz|ico|exe|com|msi|scr|bat|cmd|command|ps1|vbs|sh|app|pkg|dmg|apk|jar|lnk|reg|dll|dylib|so|desktop)$/i.test(ext);
+  }
+  function webpageType(type) {
+    return /^(?:text\/(?:html|css|javascript)|application\/(?:xhtml\+xml|(?:x-)?javascript|wasm|(?:x-)?msdownload)|image\/(?:(?:x-)?icon|vnd\.microsoft\.icon))$/i.test(type.trim());
+  }
+
+  function dispositionFilename(header) {
+    let fallback = '';
+    const params = /;\s*([^;\s=]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^;\s]+))/g;
+    for (const [, key, quoted, token] of (header || '').slice(0,16384).matchAll(params)) {
+      const value = quoted === undefined ? token : quoted.replace(/\\(["\\])/g,'$1');
+      if (key.toLowerCase() === 'filename') fallback = value;
+      if (key.toLowerCase() === 'filename*') {
+        const encoded = /^utf-8'[^']*'(.+)$/i.exec(value)?.[1];
+        if (encoded) {
+          try { return decodeURIComponent(encoded); } catch { /* Use the ASCII fallback for malformed encoding. */ }
+        }
+      }
+    }
+    return fallback;
+  }
+
+  function resourceFromLink(value, {name='', mime='', label='', kind='', download=false} = {}) {
     let url;
     try { url = mediaURL(value); } catch { return null; }
     const base = s => typeof s === 'string' ? s.trim().split(/[\\/]/).pop().slice(0,1024) : '';
     let pathName = url.pathname.split('/').pop();
     try { pathName = decodeURIComponent(pathName); } catch { /* Preserve a literal percent in the filename. */ }
-    const names = [name, ...['filename','file','name','download'].map(k => url.searchParams.get(k)), pathName, label]
-      .map(base).filter(Boolean);
+    const queryNames = [];
+    let requestedFormat, namedDisposition = '';
+    for (const [key,text] of url.searchParams) {
+      if (/^(filename|file|name|download|attachment)$/i.test(key) && !/[\\/]/.test(text)) queryNames.push(text);
+      if (key.toLowerCase() === 'response-content-disposition') namedDisposition = dispositionFilename(text);
+      if (/^(format|ext)$/i.test(key)) requestedFormat = bySuffix.get(text.toLowerCase());
+    }
+    const downloadPath = /\/(?:downloads?|attachments?|exports?|files?|assets?|get)(?:[./_-]|$)/i.test(url.pathname);
+    const scriptedDownload = /^(?:downloads?|attachments?|exports?|getfile)\.(?:php|aspx?|jsp)$/i.test(pathName);
+    const pagePath = /\.(?:html?|xhtml|php|aspx?|jsp)\/?$/i.test(pathName);
+    const weakLabel = (download || downloadPath) && (!pagePath || download) ? label : '';
+    const names = [name,namedDisposition,pathName,...(!pagePath || scriptedDownload || download ? queryNames : []),weakLabel].map(base).filter(Boolean);
     const type = String(mime || '').split(';')[0].trim().toLowerCase();
     const declared = byMime.get(type);
-    if (type && !declared && type !== 'application/octet-stream' && type !== 'binary/octet-stream') return null;
+    const explicit = Boolean(download || name || namedDisposition);
+    if (webpageType(type) || (type && !declared && !explicit && type !== 'application/octet-stream' && type !== 'binary/octet-stream')) return null;
     const suffixOf = n => bySuffix.get(n.match(/\.([a-z0-9]{2,5})$/i)?.[1]?.toLowerCase());
-    const file = names.find(n => suffixOf(n));
-    const suffix = file && suffixOf(file);
+    let file = names.find(n => suffixOf(n));
+    let suffix = file && suffixOf(file);
+    const hardName = base(name || namedDisposition);
+    if (explicit && (!file || (hardName && !suffixOf(hardName)))) {
+      const extension = n=>n.match(/\.([a-z0-9]{1,16})$/i)?.[1].toLowerCase();
+      const generic = (hardName ? [hardName] : names).find(n=>safeFileExtension(extension(n)));
+      if (generic) { file=generic; suffix={kind:'file',format:extension(file)}; }
+    }
+    const requestedExt = base(name || namedDisposition || pathName).match(/\.([a-z0-9]{1,16})$/i)?.[1].toLowerCase();
+    if (!suffix && requestedExt && !safeFileExtension(requestedExt) && (!declared || declared.format === 'txt')) return null;
     // Ogg Opus often shares the audio/ogg MIME type. Keep a more precise filename when the kind agrees.
-    let spec = declared || suffix;
+    let spec = declared || suffix || ((download || downloadPath) && !pagePath && requestedFormat);
     if (declared?.format === 'ogg' && suffix?.format === 'opus') spec = suffix;
+    if (declared?.format === 'zip' && ['docx','xlsx','pptx','epub'].includes(suffix?.format)) spec = suffix;
+    if (['txt','xls'].includes(declared?.format) && suffix?.format === 'csv') spec = suffix;
+    if (declared?.format === 'txt' && suffix) spec = suffix;
     if (!spec && url.hostname === 'pbs.twimg.com' && url.pathname.startsWith('/media/')) {
       const candidate = bySuffix.get(url.searchParams.get('format')?.toLowerCase());
       if (candidate?.kind === 'image') spec = candidate;
@@ -61,5 +111,9 @@
     return {...spec, url:url.href, label:String(label || sourceName || kindLabels[spec.kind]).slice(0,160), sourceName};
   }
 
-  globalThis.shizhenLinks = Object.freeze({mediaURL, resourceFromLink, resourceSuffixes, fileFormats, kindLabels});
+  function canRemix(item) {
+    return ['image','video','audio'].includes(item?.kind) ||
+      (item?.kind === 'document' && ['pdf','doc','docx','xls','xlsx'].includes(item.format));
+  }
+  globalThis.shizhenLinks = Object.freeze({mediaURL,resourceFromLink,resourceSuffixes,fileFormats,kindLabels,dispositionFilename,canRemix,safeFileExtension,webpageType});
 })();

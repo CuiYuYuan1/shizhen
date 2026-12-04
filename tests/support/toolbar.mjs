@@ -26,3 +26,11 @@ export function evalPopup(cdp, sessionId, expression) {
     })}).catch(error => { remove(); reject(error); });
   });
 }
+
+// By default overlay buttons appear only on supported sites, and only on hover. Tests that drive
+// generic pages and click buttons directly opt into the always-visible, every-site behavior.
+export async function showButtonsEverywhere(context, id, settings = {}) {
+  const worker = await until(() => context.serviceWorkers().find(w => w.url().startsWith('chrome-extension://' + id + '/')), 'service worker');
+  await worker.evaluate(value => chrome.storage.local.set({shizhenSettings:value}), {inlineScope:'all', inlineDisplay:'always', ...settings});
+  return worker;
+}

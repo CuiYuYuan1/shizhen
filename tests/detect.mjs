@@ -9,7 +9,7 @@ const browser = await chromium.launch({ headless:true, executablePath:process.en
 const page = await browser.newPage();
 let html;
 await page.route('**/*', route => route.request().isNavigationRequest()
-  ? route.fulfill({contentType:'text/html', body:html})
+  ? route.fulfill({contentType:'text/html; charset=utf-8', body:html})
   : route.abort());
 async function scan(path, body, resources = []) {
   html = '<!doctype html><html><head><title>Test post</title></head><body>' + body + '</body></html>';
@@ -46,6 +46,29 @@ try {
     '<aside><a href="/advert.pdf">广告</a></aside><article><a href="/other.pdf">其他帖子</a></article></article>');
   assert.deepEqual(hints(attachments).map(i=>[i.kind,i.format]),
     [['document','docx'],['document','xlsx'],['audio','mp3'],['image','heic'],['document','pdf'],['document','pdf']]);
+  const extra = await scan('https://forum.test/posts/9','<article>' +
+    '<img width="92" height="92" alt="图例" src="/legend.PNG"><img class="icon" width="92" height="92" src="/tool.jpg">'+
+    '<div role="img" aria-label="海报" style="width:200px;height:125px;background-image:url(/poster.GIF)"></div>'+
+    '<a href="/data%2EXLSX">表格</a><a href="/asset/92?FileName=plot.JPEG">照片</a>'+
+    '<a download href="/opaque">原图.png</a><a href="/export/12?format=csv">导出</a>'+
+    '<a href="/opaque?response-content-disposition=attachment%3Bfilename%2A%3DUTF-8%27%27deck.PPTX">演示</a>'+
+    '<embed type="image/jpg" src="/render-image/99"><object type="image/png" data="/render/chart"></object>'+
+    '<a href="/data.ZIP">压缩包</a><a href="/article">海报.png</a><a href="/files/viewer.html?filename=fake.jpg">浏览文件</a>'+
+    '<a href="/go?url=https%3A%2F%2Fexample.org%2Fwrong.png">浏览</a><a href="/file.png.exe">伪装</a>'+
+    '<article><img width="400" height="400" src="/other.png"><a href="/other.pptx">其他作品</a></article></article>');
+  assert.deepEqual(extra.items.map(i=>i.url),['https://forum.test/legend.PNG','https://forum.test/poster.GIF']);
+  assert.deepEqual(hints(extra).map(i=>[i.format,i.sourceName]),[
+    ['xlsx','data.XLSX'],['jpeg','plot.JPEG'],['png','原图.png'],['csv',''],['pptx','deck.PPTX'],
+    ['jpeg',''],['png',''],['zip','data.ZIP']
+  ]);
+  const fileLinks=await scan('https://forum.test/posts/10','<article>'+
+    '<a href="/drawing.SVG">矢量图原件</a><a href="/book.epub">阅读</a><a href="/layout.psd">设计稿</a>'+
+    '<a href="/bundle.7z">7z</a><a href="/bundle.RAR">RAR</a><a href="/config.JSON">JSON</a><a href="/readme.MD">说明</a>'+
+    '<a download="demo.projectdata" href="/opaque">下载原件</a><a download href="/opaque-two">另一份.customdata</a>'+
+    '<a href="/unknown.projectdata">普通导航</a><a download="app.sh" href="/script">脚本</a>'+
+    '<a aria-hidden="true" href="/logo.svg"><svg></svg></a><script src="/app.js"></script>'+
+    '<a download="invalid.data" type="text/html" href="/login">登录</a></article>');
+  assert.deepEqual(hints(fileLinks).map(i=>[i.kind,i.format]),['svg','epub','psd','7z','rar','json','md','projectdata','customdata'].map(f=>['file',f]));
   const scopedX = await scan('https://x.com/d/status/43','<main class="[--x-sidebar-wide:20rem]">'+item('42','<a href="/wrong.xls">wrong</a>')+
     item('43','<a href="https://t.co/short" title="https://cdn.example/table.xlsx">cdn.example/table.xlsx</a>'+
       '<div role="link"><time>yesterday</time><a href="/quote.pdf">wrong</a></div>')+'</main>');

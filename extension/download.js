@@ -1,15 +1,27 @@
-import { resourceFilename, normalizedItem, permissionPattern } from './shared.js';
+import { resourceFilename, normalizedItem, permissionPattern, canRemix } from './shared.js';
 import { mediaNetwork } from './network.js';
 import { assetKey, rememberSaved } from './history.js';
 import { exportMedia } from './resource.js';
+import {openRemix} from './remix-launch.js';
+import {readSettings,saveOptions} from './settings.js';
+import {tempScope} from './temp-store.js';
+import {makeThumbnail} from './thumbnail.js';
 
-const el = Object.fromEntries(['title','subtitle','status','progress','cancel','retry','grant','reveal','original','detail']
+const el = Object.fromEntries(['title','subtitle','status','progress','cancel','retry','grant','reveal','remix','original','detail']
   .map(id => [id, document.getElementById(id)]));
 let job;
 let controller;
 let missingOrigin;
 let completedId;
 let original;
+// Temp files of the current export. Large files live there until Chrome has saved them.
+let scope;
+
+function release() {
+  const current = scope;
+  scope = null;
+  return current?.dispose();
+}
 
 function update(status, detail = '') {
   el.status.textContent = status;
@@ -54,12 +66,14 @@ async function save(blob, ext, signal, variant = 'default') {
   const url = URL.createObjectURL(blob);
   try {
     const id = await chrome.downloads.download({
-      url, filename: resourceFilename(job.title, job.item, ext), conflictAction: 'uniquify', saveAs: false
+      url, filename: resourceFilename(job.title, job.item, ext, job.options.naming), conflictAction: 'uniquify', saveAs: false
     });
     await awaitSaved(id, signal);
     if (!job.privateMode) {
-      try { await rememberSaved(await assetKey(job.item, variant), id, job.sourceURL, false); }
-      catch { job.historyError = true; }
+      try {
+        await rememberSaved(await assetKey(job.item, variant), id, job.sourceURL, false,
+          {title:job.title, kind:job.item.kind, thumbnail:await makeThumbnail(blob, job.item.kind, signal)});
+      } catch { job.historyError = true; }
     }
     return id;
   } finally { URL.revokeObjectURL(url); }
@@ -70,14 +84,16 @@ async function run() {
   const current = new AbortController();
   controller = current;
   let net;
-  el.retry.hidden = el.grant.hidden = el.reveal.hidden = el.original.hidden = true;
+  void release();
+  scope = tempScope();
+  el.retry.hidden = el.grant.hidden = el.reveal.hidden = el.remix.hidden = el.original.hidden = true;
   el.cancel.hidden = el.progress.hidden = false;
   el.progress.removeAttribute('value');
-  const reading = {video:'正在读取并合成视频', image:'正在读取原图', audio:'正在读取音频', document:'正在读取文档'};
+  const reading = {video:'正在读取并合成视频', image:'正在读取原图', audio:'正在读取音频', document:'正在读取文档',archive:'正在读取压缩包',file:'正在读取附件'};
   update(reading[job.item.kind], '保存完成前请保留此标签页。');
   try {
     net = mediaNetwork(job.item, current.signal);
-    const options = {signal: current.signal, fetchMedia: net.fetchMedia, onProgress: fraction => {
+    const options = {signal: current.signal, fetchMedia: net.fetchMedia, imageFormat: job.options.imageFormat, scope, onProgress: fraction => {
       if (Number.isFinite(fraction)) el.progress.value = Math.min(0.98, Math.max(0, fraction));
     }};
     const result = await exportMedia(job.item,options);
@@ -86,6 +102,7 @@ async function run() {
     completedId = await save(result.blob, result.ext, current.signal);
     el.progress.value = 1;
     el.reveal.hidden = false;
+    el.remix.hidden = !canRemix(job.item);
     el.original.hidden = !original;
     update('下载完成', job.historyError ? '最近保存记录未能更新。' : '');
   } catch (error) {
@@ -103,11 +120,19 @@ async function run() {
   } finally {
     el.cancel.hidden = true;
     controller = null;
+    // 另存原始图片 may still need the export's files. Otherwise Chrome has finished with them.
+    if (el.original.hidden) void release();
   }
 }
 
 el.cancel.addEventListener('click', () => controller?.abort());
 el.retry.addEventListener('click', run);
+el.remix.addEventListener('click', async () => {
+  el.remix.disabled = true;
+  try { await openRemix(job, (await chrome.tabs.getCurrent())?.windowId); }
+  catch (error) { el.detail.textContent = error.message || '未能打开做同款。'; }
+  finally { el.remix.disabled = false; }
+});
 el.grant.addEventListener('click', async () => {
   if (!missingOrigin || controller) return;
   try {
@@ -129,7 +154,10 @@ el.original.addEventListener('click', async () => {
     el.original.hidden = true;
     update('原件已保存', job.historyError ? '最近保存记录未能更新。' : '预览版与原格式文件均已保存。');
   } catch (error) { update('原件未保存', error.message); }
-  finally { controller = null; el.cancel.hidden = true; el.original.disabled = false; }
+  finally {
+    controller = null; el.cancel.hidden = true; el.original.disabled = false;
+    if (el.original.hidden) void release();
+  }
 });
 
 async function init() {
@@ -142,7 +170,8 @@ async function init() {
     const item = normalizedItem(record.item);
     const tab = await chrome.tabs.getCurrent();
     job = {item, title:String(record.title || '帖子媒体'), sourceURL:record.sourceURL,
-      privateMode:Boolean(record.privateMode || tab?.incognito || chrome.extension?.inIncognitoContext)};
+      privateMode:Boolean(record.privateMode || tab?.incognito || chrome.extension?.inIncognitoContext),
+      options:saveOptions(await readSettings(), record.sourceURL || item.url)};
     el.title.textContent = job.title;
     el.subtitle.textContent = [item.label, new URL(item.url).hostname].join(' · ');
     await run();

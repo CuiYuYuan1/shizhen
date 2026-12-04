@@ -61,4 +61,39 @@ const aborted = mediaNetwork({url:origin+'/media'}, AbortSignal.abort());
 const lastCount = contacted.length;
 await assert.rejects(() => aborted.fetchMedia(origin+'/media'), /abort/i);
 assert.equal(contacted.length, lastCount);
-console.log('Network checks passed: selected video and audio, scoped CDN, credentials, private hosts, redirects, HTTP status, optional grants, cancellation.');
+// A server that never answers, or stops sending in the middle of a file, must not keep a job forever.
+const quick = {responseTimeout:150, idleTimeout:150};
+globalThis.fetch = (url, init) => new Promise((resolve, reject) => {
+  init.signal.addEventListener('abort', () => reject(init.signal.reason), {once:true});
+});
+const silent = mediaNetwork({url:origin+'/media'}, undefined, quick);
+let started = Date.now();
+await assert.rejects(() => silent.fetchMedia(origin+'/media'), /没有响应/);
+assert.ok(Date.now() - started < 2000);
+globalThis.fetch = async (url, init) => new Response(new ReadableStream({start(controller) {
+  controller.enqueue(new Uint8Array([1,2,3]));
+  init.signal.addEventListener('abort', () => controller.error(init.signal.reason), {once:true});
+}}), {status:200, headers:{'Content-Type':'video/mp4'}});
+const stalled = await mediaNetwork({url:origin+'/media'}, undefined, quick).fetchMedia(origin+'/media');
+assert.equal(stalled.headers.get('Content-Type'), 'video/mp4');
+started = Date.now();
+await assert.rejects(() => stalled.arrayBuffer(), /没有传来数据/);
+assert.ok(Date.now() - started < 2000);
+// A slow but steady transfer only waits while each read is pending.
+globalThis.fetch = async () => {
+  let sent = 0;
+  return new Response(new ReadableStream({async pull(controller) {
+    await new Promise(resolve => setTimeout(resolve, 60));
+    if (sent++ < 5) controller.enqueue(new Uint8Array([sent])); else controller.close();
+  }}), {status:200});
+};
+const steady = await mediaNetwork({url:origin+'/media'}, undefined, quick).fetchMedia(origin+'/media');
+assert.deepEqual([...new Uint8Array(await steady.arrayBuffer())], [1,2,3,4,5]);
+const cancelled = new AbortController();
+globalThis.fetch = (url, init) => new Promise((resolve, reject) => {
+  init.signal.addEventListener('abort', () => reject(init.signal.reason), {once:true});
+});
+const pending = mediaNetwork({url:origin+'/media'}, cancelled.signal, quick).fetchMedia(origin+'/media');
+cancelled.abort();
+await assert.rejects(pending, /abort/i);
+console.log('Network checks passed: selected video and audio, scoped CDN, credentials, private hosts, redirects, HTTP status, optional grants, cancellation, response and idle timeouts.');

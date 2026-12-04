@@ -9,15 +9,18 @@
   <script type="module" src="popup.js"></script>
   <script type="module" src="popup-updates.js"></script>
 </head>
-<body>
+<body class="popup-page">
   <header class="masthead">
     <div class="brand">
       <span class="brand-mark" aria-hidden="true"><i></i></span>
       <h1>拾帧</h1>
     </div>
-    <button class="refresh" id="refresh" type="button">
-      <span class="refresh-icon" aria-hidden="true">↻</span>重新扫描
-    </button>
+    <div class="masthead-actions">
+      <button class="refresh" id="open-options" type="button" aria-pressed="false" aria-controls="options-panel">设置</button>
+      <button class="refresh" id="refresh" type="button">
+        <span class="refresh-icon" aria-hidden="true">↻</span>重新扫描
+      </button>
+    </div>
   </header>
   <a id="release-update" class="release-update" target="_blank" rel="noopener noreferrer" hidden></a>
   <main>
@@ -26,14 +29,21 @@
       <button type="button" id="recent-view" aria-pressed="false" aria-controls="recent-panel">最近保存</button>
     </nav>
     <div id="current-panel">
-      <button type="button" id="enable-inline" class="refresh" hidden>在此网站始终显示快捷下载</button>
+      <div class="site-bar" id="site-bar" hidden>
+        <label class="site-switch">
+          <input type="checkbox" role="switch" id="site-toggle">
+          <span>在此网站显示按钮</span>
+        </label>
+        <span class="site-host" id="site-host"></span>
+      </div>
+      <p class="site-hint" id="site-hint" hidden></p>
       <p id="inline-site-status" role="status" hidden></p>
       <details class="link-lookup">
-        <summary>粘贴帖子或文件链接</summary>
+        <summary>粘贴链接或分享口令</summary>
         <form id="link-form">
-          <label for="post-link">X、Bluesky 帖子或资源直链</label>
+          <label for="post-link">帖子链接、分享口令或文件直链</label>
           <div class="link-inputs">
-            <input id="post-link" type="url" placeholder="https://…" required autocomplete="off" spellcheck="false">
+            <input id="post-link" type="text" inputmode="url" placeholder="粘贴链接或整段分享文字" required autocomplete="off" spellcheck="false">
             <button id="lookup" type="submit">识别</button>
           </div>
         </form>
@@ -45,17 +55,29 @@
       <section class="media" aria-labelledby="media-heading" aria-busy="true" id="media">
         <div class="media-header">
           <h2 id="media-heading">可下载资源</h2>
-          <span class="count" id="count" hidden></span>
+          <div class="media-tools"><span class="count" id="count" hidden></span>
+            <button type="button" id="download-all" hidden>一键下载</button></div>
         </div>
         <p class="message" id="message" role="status">正在扫描页面…</p>
         <ul id="items"></ul>
         <p class="hint" id="hint" hidden></p>
+        <button type="button" class="refresh open-page" id="open-page" hidden>前往页面</button>
       </section>
     </div>
     <section id="recent-panel" aria-labelledby="recent-view" hidden>
       <div class="media-header">
-        <p class="meta">仅保存在此浏览器，最多 40 条</p>
+        <p class="meta" id="recent-count" aria-live="polite" hidden></p>
         <button type="button" id="clear-recent" class="text-action" hidden>清空记录</button>
+      </div>
+      <div class="recent-tools" id="recent-tools" hidden>
+        <input type="search" id="recent-search" placeholder="搜索文件名、标题或网站" aria-label="搜索保存记录" autocomplete="off" spellcheck="false">
+        <div class="kind-filters" id="kind-filters" role="group" aria-label="按类型筛选">
+          <button type="button" data-kind="" aria-pressed="true">全部</button>
+          <button type="button" data-kind="image" aria-pressed="false">图片</button>
+          <button type="button" data-kind="video" aria-pressed="false">视频</button>
+          <button type="button" data-kind="audio" aria-pressed="false">音频</button>
+          <button type="button" data-kind="document" aria-pressed="false">文档</button>
+        </div>
       </div>
       <div id="clear-prompt" hidden>
         <p>清空保存记录？已下载的文件会保留。</p>
@@ -64,6 +86,62 @@
       </div>
       <p id="recent-status" class="message" role="status"></p>
       <ul id="recent-items"></ul>
+    </section>
+    <section id="options-panel" class="options-panel" aria-label="拾帧设置" hidden>
+      <div class="options-head">
+        <div>
+          <p class="eyebrow">偏好设置</p>
+          <p class="options-lead">设置只保存在当前浏览器里，修改实时生效。</p>
+        </div>
+        <span id="options-status" class="options-status" role="status" aria-live="polite" hidden></span>
+      </div>
+
+      <section class="opt-card" aria-labelledby="opt-inline-heading">
+        <h2 id="opt-inline-heading">网页上的下载按钮</h2>
+        <fieldset class="opt-group">
+          <legend>什么时候显示</legend>
+          <label class="opt-choice"><input type="radio" name="inlineDisplay" value="hover"><span>鼠标移到图片或视频上时显示（推荐）</span></label>
+          <label class="opt-choice"><input type="radio" name="inlineDisplay" value="always"><span>一直显示</span></label>
+          <p class="opt-note">文件链接旁的小按钮一直显示。保存中、保存完成和出错时，按钮也会留在原处。</p>
+        </fieldset>
+        <fieldset class="opt-group">
+          <legend>在哪些网站显示</legend>
+          <label class="opt-choice"><input type="radio" name="inlineScope" value="builtin"><span>只在支持的网站（抖音、小红书、B 站、X、知乎、贴吧、YouTube 等）</span></label>
+          <label class="opt-choice"><input type="radio" name="inlineScope" value="all"><span>所有网站</span></label>
+          <p class="opt-note">其他网站可在顶部切换「在此网站显示按钮」单独开启或关闭。</p>
+        </fieldset>
+        <div class="opt-sites">
+          <h3>单独设置过的网站</h3>
+          <p id="options-sites-empty" class="opt-note">还没有单独设置过的网站。</p>
+          <ul id="options-sites"></ul>
+        </div>
+      </section>
+
+      <section class="opt-card" aria-labelledby="opt-save-heading">
+        <h2 id="opt-save-heading">保存规则</h2>
+        <fieldset class="opt-group">
+          <legend>WebP、AVIF 静态图片</legend>
+          <label class="opt-choice"><input type="radio" name="imageFormat" value="original"><span>保留原格式（推荐，体积更小）</span></label>
+          <label class="opt-choice"><input type="radio" name="imageFormat" value="png"><span>转成 PNG，另提供「保存原格式」</span></label>
+        </fieldset>
+        <fieldset class="opt-group">
+          <legend>文件位置和名称</legend>
+          <label class="site-switch opt-switch"><input type="checkbox" role="switch" name="fileSubfolder"><span>按来源网站放进子文件夹（如「拾帧/小红书/」）</span></label>
+          <label class="site-switch opt-switch"><input type="checkbox" role="switch" name="fileDate"><span>文件名前加保存日期（如「2026-12-04 标题.jpg」）</span></label>
+        </fieldset>
+      </section>
+
+      <section class="opt-card" aria-labelledby="opt-history-heading">
+        <h2 id="opt-history-heading">最近保存与视觉动效</h2>
+        <div class="opt-inline-row">
+          <label for="opt-history-limit">保留最近记录条数</label>
+          <select id="opt-history-limit" name="historyLimit"></select>
+        </div>
+        <p class="opt-note">删除记录不会删除已下载到本地的文件。</p>
+        <div class="opt-divider"></div>
+        <label class="site-switch opt-switch"><input type="checkbox" role="switch" name="spiderEffect"><span>重新扫描网页与「做同款」时显示蜘蛛巡检动效</span></label>
+        <p class="opt-note">纯本地 Canvas 绘制；开启系统「减弱动态效果」时自动停用。</p>
+      </section>
     </section>
   </main>
   <p class="visually-hidden" role="status" id="announcement"></p>

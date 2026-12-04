@@ -3,6 +3,11 @@ import {blueskyMedia} from './bluesky.js';
 import {mediaURL, normalizedItem, resourceFromLink, resourceSuffixes} from './shared.js';
 import {assetKey, findExisting, sourceReference} from './history.js';
 import {probeResourceLink} from './network.js';
+import {normalizeBaiduVideoURL,scanHaokanMedia} from './baidu-media.js';
+import {communityVideo,noteImages,notePage} from './community-video.js';
+import {currentBiliVideo} from './bili-current.js';
+import {watchResources} from './watch-page.js';
+import {findLink, platformPage, resolveShortLink} from './share-links.js';
 
 function xHost(url) {
   return /^(?:(?:www|mobile)\.)?(?:x|twitter)\.com$/i.test(url.hostname) &&
@@ -17,6 +22,7 @@ function clean(result, resources = result.resources) {
     if (items.size >= 120) break;
     try {
       const item = normalizedItem(raw);
+      if (item.kind === 'video') item.url = normalizeBaiduVideoURL(item.url,result.pageUrl);
       if (!items.has(item.url)) items.set(item.url,item);
     } catch { /* Ignore malformed markup from the page. */ }
   }
@@ -37,9 +43,15 @@ async function xMedia(url, postId, title) {
   };
 }
 
+// value may be a bare link or whole share text. A platform page comes back as {platformPage:{name, url}}
+// for the toolbar to open, because only the page itself can find its media.
 export async function scanPostLink(value) {
+  const link = findLink(value);
+  if (!link) throw new Error('没有找到链接。请粘贴帖子链接、分享口令或文件直链。');
+  const shared = platformPage(link) || await resolveShortLink(link);
+  if (shared) return {platformPage:shared};
   let url;
-  try { url = mediaURL(String(value).trim()); } catch { throw new Error('请输入完整的帖子链接或资源直链。'); }
+  try { url = mediaURL(link); } catch { throw new Error('请输入完整的帖子链接或资源直链。'); }
   const match = xHost(url) && url.pathname.match(/^\/(?:[a-z0-9_]+|i\/web)\/status(?:es)?\/(\d{1,22})(?:\/(?:photo|video)\/[1-9]\d*)?\/?$/i);
   if (match) {
     const post = await xMedia(url, match[1]);
@@ -75,6 +87,32 @@ export async function scanActiveTab() {
   const page = {url:result.pageUrl, tabId:tab.id, documentId:injection.documentId};
   if (result.pageUrl) {
     const url = new URL(result.pageUrl);
+    const documentTarget = {tabId:page.tabId,documentIds:[page.documentId]};
+    const watch = await watchResources(url,documentTarget);
+    if (watch) return {...clean({...result,...watch},[]),page};
+    if (url.origin === 'https://www.baidu.com' && url.pathname === '/s') {
+      await chrome.scripting.executeScript({target:documentTarget,files:['baidu-search.js']});
+      const [{result:cards} = {}] = await chrome.scripting.executeScript({target:documentTarget,func:() => globalThis.shizhenBaiduSearch.scan()});
+      return {...clean({...result,items:cards || [],hint:cards?.length ? '' : '当前搜索结果尚未显示可保存的配图或视频。'},[]),page};
+    }
+    if (notePage(url)) {
+      const gallery = await noteImages(url,documentTarget);
+      if (gallery) return {...clean({...result,...gallery,hint:''},[]),page};
+      const note = await communityVideo(url,documentTarget);
+      return {...clean({...result,title:note?.title || result.title,sourceURL:note?.sourceURL || result.pageUrl,
+        items:note ? [note.item] : [],hint:note ? '' : '正在等待当前笔记的图片或视频。加载后可重新识别。'},[]),page};
+    }
+    const matched = await communityVideo(url,documentTarget);
+    if (matched) return {...clean({...result,title:matched.title,sourceURL:matched.sourceURL,
+      items:[matched.item,...result.items.filter(item => item.kind !== 'video')]}),page};
+    if (['www.bilibili.com','m.bilibili.com','bilibili.com'].includes(url.host) && url.pathname.startsWith('/video/')) {
+      const current = await currentBiliVideo({tabId:page.tabId,documentIds:[page.documentId]});
+      if (current) return {...clean({...result,items:[current.item,...result.items.filter(item => item.kind !== 'video')]}),page};
+    }
+    if (url.origin === 'https://haokan.baidu.com') {
+      const [{result:full} = {}] = await chrome.scripting.executeScript({target:{tabId:page.tabId,documentIds:[page.documentId]},func:scanHaokanMedia});
+      if (full?.length) return {...clean({...result,items:[...full,...result.items.filter(item => item.kind !== 'video')]}),page};
+    }
     const direct = result.contentType && resourceFromLink(url.href,{mime:result.contentType});
     if (direct) return {...clean({title:direct.label, items:[direct],sourceURL:url.origin}),page};
     if (xHost(url) && /^\d{1,22}$/.test(result.xPostId || '')) {
@@ -90,9 +128,9 @@ export async function scanActiveTab() {
   return {...clean(result), page};
 }
 
-export async function startDownload(raw, title, sourceURL, force = false) {
+export async function startDownload(raw, title, sourceURL, force = false, sourceTab) {
   const item = normalizedItem(raw);
-  const [tab] = await chrome.tabs.query({active:true, currentWindow:true});
+  const tab = sourceTab || (await chrome.tabs.query({active:true,currentWindow:true}))[0];
   const privateMode = Boolean(chrome.extension?.inIncognitoContext || tab?.incognito);
   if (!force && !privateMode) {
     const downloadId = await findExisting(await assetKey(item), privateMode);

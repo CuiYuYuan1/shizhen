@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>拾帧</title>
+  <link rel="stylesheet" href="popup.css">
+  <link rel="stylesheet" href="publish.css">
+  <script type="module" src="publish-entry.js"></script>
+</head>
+<body hidden>
+  <header class="pub-header"><div><span class="brand"><span class="brand-mark" aria-hidden="true"><i></i></span>拾帧</span><span class="slash" aria-hidden="true">/</span><span>发布工作台</span></div></header>
+  <main class="workspace">
+    <h1>发布作品</h1>
+    <div class="columns">
+      <section class="panel" aria-labelledby="media-heading">
+        <header class="panel-heading"><h2 id="media-heading">作品素材</h2><span id="media-count"></span></header>
+        <div id="preview" class="preview"><span id="preview-placeholder">选择本地图片或视频</span></div>
+        <div class="gallery-body">
+          <p id="filename" hidden></p>
+          <ol id="asset-list" aria-label="素材顺序" hidden></ol>
+          <div id="edit-materials" class="controls">
+            <button id="add" type="button">选择素材</button><button id="replace" type="button" hidden>替换</button>
+            <button id="earlier" type="button" hidden>往前移</button><button id="later" type="button" hidden>往后移</button>
+            <button id="remove" type="button" hidden>移除</button>
+          </div>
+          <input id="files" type="file" accept=".jpg,.jpeg,.png,.webp,.mp4,.m4v,.mov,.webm" multiple hidden>
+          <p id="asset-error" class="feedback" role="status" hidden></p>
+        </div>
+      </section>
+      <div class="settings">
+        <section class="panel" aria-labelledby="channel-heading">
+          <header class="panel-heading"><h2 id="channel-heading">发布渠道</h2></header>
+          <div class="panel-body">
+            <div class="channel-switch" role="tablist" aria-labelledby="channel-heading">
+              <button id="channel-douyin" type="button" role="tab" data-channel="douyin" aria-controls="channel-panel" aria-selected="true">
+                <img src="icons/publish-douyin.png" width="20" height="20" alt="">抖音
+              </button>
+              <button id="channel-kuaishou" type="button" role="tab" data-channel="kuaishou" aria-controls="channel-panel" aria-selected="false" tabindex="-1">
+                <img src="icons/publish-kuaishou.png" width="20" height="20" alt="">快手
+              </button>
+            </div>
+            <div id="channel-panel" class="account" role="tabpanel" aria-labelledby="channel-douyin" tabindex="0"><span id="account-status" role="status">正在检查账号…</span>
+              <div class="controls"><button id="login" type="button" hidden>登录抖音</button><button id="refresh-account" type="button">刷新状态</button></div>
+            </div>
+          </div>
+        </section>
+        <section class="panel" aria-labelledby="details-heading">
+          <header class="panel-heading"><h2 id="details-heading">作品信息</h2></header>
+          <div class="panel-body fields">
+            <label for="title">标题（必填）</label><input id="title" type="text" autocomplete="off" maxlength="512" required placeholder="输入作品标题">
+            <label for="description">描述</label><textarea id="description" rows="4" maxlength="20000" placeholder="写下作品描述"></textarea>
+            <fieldset><legend>封面</legend>
+              <div class="cover-options">
+                <label><input id="cover-auto" type="radio" name="cover" value="auto" checked> 平台自动生成</label>
+                <label><input id="cover-manual" type="radio" name="cover" value="manual"> 自选图片</label>
+              </div>
+              <p id="cover-support" hidden>快手当前仅支持平台自动封面。</p>
+              <div id="cover-choice" hidden><img id="cover-thumb" alt="所选封面" hidden><button id="choose-cover" type="button">选择封面图片</button><span id="cover-name"></span>
+                <input id="cover-file" type="file" accept=".jpg,.jpeg,.png,.webp" hidden></div>
+            </fieldset>
+          </div>
+          <footer class="publish-actions">
+            <p id="result" class="feedback" role="status" hidden></p>
+            <a id="creator" target="_blank" rel="noopener noreferrer" hidden>打开创作者中心 ↗</a>
+            <div class="controls"><button type="button" id="prepare" class="primary">准备发布</button>
+              <button type="button" id="submit" class="primary" hidden>发布到抖音</button>
+              <button type="button" id="cancel" hidden>取消准备</button>
+            </div>
+          </footer>
+        </section>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

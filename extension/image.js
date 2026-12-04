@@ -8,7 +8,7 @@ function checkDimensions(width, height) {
   if (width * height > MAX_PIXELS) throw new Error('图片超过 64 兆像素，无法在浏览器内安全导出。');
 }
 
-async function imageType(blob) {
+export async function imageType(blob) {
   const head = new Uint8Array(await blob.slice(0, 4096).arrayBuffer());
   const word = (offset, length = 4) => String.fromCharCode(...head.subarray(offset, offset + length));
   const view = new DataView(head.buffer);
@@ -59,15 +59,17 @@ async function imageType(blob) {
   throw new Error(TYPE_ERROR);
 }
 
-export async function makeImage(item, { fetchMedia, signal, onProgress = () => {} }) {
+// imageFormat 'png' converts static WebP and AVIF; the default keeps the source format, which current
+// macOS and Windows preview directly and which is usually several times smaller than a PNG.
+export async function makeImage(item, { fetchMedia, signal, onProgress = () => {}, imageFormat = 'original' }) {
   const raw = await readBlob(item.url, {fetchMedia, signal, onProgress}, '图片', 96);
   const type = await imageType(raw);
   const blob = raw.slice(0, raw.size, type.mime);
   const file = { blob, ext: type.ext };
   signal?.throwIfAborted();
-  // Finder can decode these formats even when Chrome's Image decoder cannot.
+  // The system viewer can decode these formats even when Chrome's Image decoder cannot.
   if (type.originalOnly) { onProgress(1); return file; }
-  const convert = !type.animated && ['webp', 'avif'].includes(type.ext);
+  const convert = imageFormat === 'png' && !type.animated && ['webp', 'avif'].includes(type.ext);
   if (typeof Image === 'undefined') {
     if (convert) throw new Error('图片转换需要在 Chrome 扩展下载页中运行。');
     onProgress(1);

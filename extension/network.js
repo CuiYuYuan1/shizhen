@@ -1,4 +1,6 @@
-import { mediaURL, permissionPattern, resourceFromLink } from './shared.js';
+import { dispositionFilename, mediaURL, permissionPattern, resourceFromLink } from './shared.js';
+import {biliResponse} from './bili-read.js';
+import {githubFileURL,followWithinOrigin} from './media-redirect.js';
 
 const BLUESKY_VIDEO = new Set(['https://video.bsky.app', 'https://video.cdn.bsky.app']);
 
@@ -10,21 +12,55 @@ function publicAudioHost(hostname) {
     !host.endsWith('.home.arpa');
 }
 
-export function mediaNetwork(item, signal) {
-  const root = mediaURL(item.url);
+const RESPONSE_TIMEOUT = 45_000, IDLE_TIMEOUT = 60_000;
+
+// Pass the body through while a read is pending, so a server that stops sending fails the job.
+function guardBody(response, stall, idleTimeout) {
+  if (!response.body) return response;
+  const reader = response.body.getReader();
+  let timer;
+  const body = new ReadableStream({
+    async pull(controller) {
+      timer = setTimeout(() => stall.abort(new Error('来源网站长时间没有传来数据，下载已停止，请重试。')), idleTimeout);
+      try {
+        const {done, value} = await reader.read();
+        if (done) controller.close();
+        else controller.enqueue(value);
+      } catch (error) {
+        controller.error(stall.signal.aborted ? stall.signal.reason : error);
+      } finally { clearTimeout(timer); }
+    },
+    cancel(reason) {
+      clearTimeout(timer);
+      return reader.cancel(reason);
+    }
+  });
+  const guarded = new Response(body, {status:response.status, statusText:response.statusText, headers:response.headers});
+  // HLS segments resolve against the final playlist address.
+  Object.defineProperties(guarded, {url:{value:response.url}, redirected:{value:response.redirected}, type:{value:response.type}});
+  return guarded;
+}
+
+export function mediaNetwork(item, signal, {responseTimeout = RESPONSE_TIMEOUT, idleTimeout = IDLE_TIMEOUT} = {}) {
+  const original = mediaURL(item.url);
+  const root = githubFileURL(original);
+  const files = new Map([[original.href,root]]);
   const selected = new Set([root.origin]);
   if (item.audioUrl) {
     const audio = mediaURL(item.audioUrl);
     if (audio.origin !== root.origin && !publicAudioHost(audio.hostname)) {
       throw new Error('已阻止跨站音轨访问内网地址。');
     }
-    selected.add(audio.origin);
+    const source = githubFileURL(audio);
+    files.set(audio.href,source);
+    selected.add(source.origin);
   }
   let missingOrigin = null;
 
   async function fetchMedia(resource, init = {}) {
     const request = resource instanceof Request ? resource : null;
-    const url = mediaURL(request ? request.url : String(resource));
+    const requested = mediaURL(request ? request.url : String(resource));
+    const url = files.get(requested.href) || requested;
     const selectedOrigin = selected.has(url.origin);
     if (!selectedOrigin && !(BLUESKY_VIDEO.has(root.origin) && BLUESKY_VIDEO.has(url.origin))) {
       throw new Error('播放列表引用了其他站点的资源，无法从当前媒体源安全导出。');
@@ -34,19 +70,46 @@ export function mediaNetwork(item, signal) {
     const signals = [signal, init.signal || request?.signal].filter(Boolean);
     const activeSignal = signals.length ? AbortSignal.any(signals) : undefined;
     activeSignal?.throwIfAborted();
+    if (item.biliSource) {
+      if (method !== 'GET' || ![item.url,item.audioUrl].includes(url.href)) throw new Error('仅支持读取当前 B 站投稿的已选音轨和画轨。');
+      return biliResponse(item.biliSource,url.href,activeSignal);
+    }
     const headers = new Headers();
     const range = new Headers(init.headers || request?.headers).get('Range');
     if (range && /^bytes=\d+-\d*$/.test(range)) headers.set('Range', range);
 
-    let response;
+    const stall = new AbortController();
+    const options = {method,headers,signal:AbortSignal.any([stall.signal,...signals]),mode:'cors',credentials:'omit',
+      referrer:'',referrerPolicy:'no-referrer',redirect:'manual'};
+    // Each hop waits for its response headers; the guarded body then watches for silence.
+    const respond = async send => {
+      const waiting = setTimeout(() => stall.abort(new Error('来源网站长时间没有响应，请稍后重试。')), responseTimeout);
+      try { return await send(); } finally { clearTimeout(waiting); }
+    };
     try {
-      response = await fetch(url.href, {
-        method, headers, signal: activeSignal, mode: 'cors', credentials: 'omit',
-        referrer: '', referrerPolicy: 'no-referrer', redirect: 'manual',
-      });
+      let current = url;
+      for (let hop=0;hop<=5;hop++) {
+        const response = await respond(() => fetch(current.href,options));
+        if (response.redirected) throw new Error('媒体返回了无法核对的重定向。');
+        const opaque = response.type === 'opaqueredirect';
+        if (!opaque && !(response.status >= 300 && response.status < 400)) return guardBody(response,stall,idleTimeout);
+        await response.body?.cancel();
+        if (current.protocol !== 'https:' || !/^[a-z\d.-]+$/i.test(current.hostname) ||
+            !publicAudioHost(current.hostname)) throw new Error('无法安全跟随该媒体地址的重定向。');
+        if (opaque && globalThis.document?.body) {
+          return guardBody(await respond(() => followWithinOrigin(current,options)),stall,idleTimeout);
+        }
+        const next = response.headers.get('Location');
+        if (!next || !URL.canParse(next,current.href)) throw new Error('无法核对媒体重定向的目标，请选择最终资源链接。');
+        const location = mediaURL(new URL(next,current.href).href);
+        if (location.origin !== url.origin) throw new Error('媒体重定向超出所选站点，请选择最终资源链接。');
+        current = location;
+      }
+      throw new Error('媒体重定向次数过多。');
     } catch (error) {
       activeSignal?.throwIfAborted();
-      if (!(error instanceof TypeError)) throw error;
+      if (stall.signal.aborted) throw stall.signal.reason;
+      if (!(error instanceof TypeError) && error?.name !== 'TypeError') throw error;
       const failure = new Error('无法读取资源，请检查网络或来源网站的访问限制。', {cause:error});
       if (selectedOrigin && !url.hostname.includes('*')) {
         // Offscreen documents can only use chrome.runtime. The worker checks the permission before offering it.
@@ -58,31 +121,9 @@ export function mediaNetwork(item, signal) {
       }
       throw failure;
     }
-    // Fetch does not expose Location for opaque redirects. Never follow one on the user's behalf.
-    if (response.type === 'opaqueredirect' || response.redirected ||
-        (response.status >= 300 && response.status < 400)) {
-      throw new Error('媒体源返回了重定向，请重新从帖子选择最终的媒体地址。');
-    }
-    return response;
   }
 
   return { fetchMedia, get missingOrigin() { return missingOrigin; } };
-}
-
-function dispositionFilename(header) {
-  let fallback = '';
-  const params = /;\s*([^;\s=]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^;\s]+))/g;
-  for (const [, key, quoted, token] of (header || '').slice(0,16384).matchAll(params)) {
-    const value = quoted === undefined ? token : quoted.replace(/\\(["\\])/g,'$1');
-    if (key.toLowerCase() === 'filename') fallback = value;
-    if (key.toLowerCase() === 'filename*') {
-      const encoded = /^utf-8'[^']*'(.+)$/i.exec(value)?.[1];
-      if (encoded) {
-        try { return decodeURIComponent(encoded); } catch { /* Use the ASCII fallback for malformed encoding. */ }
-      }
-    }
-  }
-  return fallback;
 }
 
 export async function probeResourceLink(url) {

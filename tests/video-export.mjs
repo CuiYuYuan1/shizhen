@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { makeVideo } from '../extension/video.js';
+import { tempScope } from '../extension/temp-store.js';
 
 const dir = await mkdtemp(join(tmpdir(), 'post-media-export-'));
 const base = 'https://media.example.test/';
@@ -17,8 +18,8 @@ async function fetchMedia(url) {
 function ff(...args) {
   execFileSync('ffmpeg', ['-nostdin', '-loglevel', 'error', '-y', ...args], { cwd: dir });
 }
-async function converted(item, fetcher = fetchMedia) {
-  const blob = await makeVideo(item, { fetchMedia: fetcher });
+async function converted(item, fetcher = fetchMedia, options = {}) {
+  const blob = await makeVideo(item, { fetchMedia: fetcher, ...options });
   assert.equal(blob.type, 'video/mp4');
   const file = join(dir, 'result.mp4');
   await writeFile(file, Buffer.from(await blob.arrayBuffer()));
@@ -33,6 +34,14 @@ try {
      '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1',
      '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', 'original.mp4');
   await converted({ url: base + 'original.mp4' });
+  // Node has no OPFS, so a temp scope changes nothing: the job stays in memory under 256 MiB.
+  // tests/temp-store.mjs covers the disk path in Chromium.
+  const scope = tempScope();
+  await converted({ url: base + 'original.mp4' }, fetchMedia, { scope, spillAt: 1 });
+  await assert.rejects(() => makeVideo({ url: base + 'large' }, {
+    scope, fetchMedia: () => new Response('x', { headers: { 'Content-Length': 257 * 1024 ** 2 } }),
+  }), /各 256 MiB 以内/);
+  await scope.dispose();
   ff('-i', 'original.mp4', '-c', 'copy', 'clip.mkv');
   await converted({ url: base + 'clip.mkv', format:'mkv' });
   ff('-i', 'original.mp4', '-c', 'copy', '-movflags', '+frag_keyframe+empty_moov+default_base_moof', 'fragmented.mp4');

@@ -1,17 +1,26 @@
 (() => {
-  if (globalThis.shizhenInlineInstalled) return;
-  globalThis.shizhenInlineInstalled = true;
+  const runtime = chrome.runtime;
+  const sites = globalThis.shizhenSites;
+  if (!runtime.id || !sites || globalThis.shizhenInlineInstalled === runtime) return;
+  globalThis.shizhenInlineInstalled = runtime;
+  const lifetime = new AbortController();
+  // The user's settings decide whether this site shows buttons and whether they wait for hover.
+  let session = null, scope = lifetime.signal, display = 'hover', pointer = null, frame = 0;
+  const generation = requestId();
+  const ownHosts = new WeakSet();
+  const retiredHosts = new WeakSet();
 
   const overlays = new Map();
+  const visualOwners = new WeakMap();
   const adjacentAnchors = new WeakMap();
   const jobs = new Map();
-  const roots = new WeakSet();
+  let roots = new WeakSet();
   const anchored = CSS.supports('top', 'anchor(top)');
   let nextAnchor = 0;
   const shadowPlayers = 'shreddit-player,reddit-video-player,media-player,media-provider';
   const fileElements = 'a,audio,object,embed,iframe';
   const mediaElements = 'video,img,a[href],audio,object[data],embed[src],iframe[src]';
-  const actionLabels = {image:'下载这张图片', video:'下载这个视频', audio:'下载这个音频', document:'下载这个文档'};
+  const actionLabels = {image:'下载这张图片', video:'下载这个视频', audio:'下载这个音频', document:'下载这个文档',archive:'下载这个压缩包',file:'下载这个附件'};
   const styles = new CSSStyleSheet();
   styles.replaceSync(`
     :host { all: initial; position: absolute !important; z-index: 2147483646 !important;
@@ -23,6 +32,15 @@
     :host([data-adjacent][hidden]) { display: none !important; }
     :host([data-adjacent]) button { min-height: 26px; padding: 2px 8px; }
     .controls { display: flex; align-items: center; gap: 3px; }
+    :host(:not([data-adjacent])) .controls { flex-direction: row-reverse; transition: opacity .14s ease; }
+    /* Overlay buttons wait for the pointer or keyboard to reach their media. */
+    :host(:not([data-adjacent]):not([data-shown])) .controls { opacity: 0; visibility: hidden;
+      transition: opacity .14s ease, visibility 0s linear .14s; }
+    :host(:not([data-adjacent]):not([data-shown])) [role=status] { display: none; }
+    button[data-icon], :host(:not([data-adjacent])) .remix { width: 32px; min-width: 32px; padding: 0;
+      justify-content: center; border-radius: 50%; }
+    button[data-icon] .text, :host(:not([data-adjacent])) .remix .text { display: none; }
+    :host([data-adjacent]) .remix svg { display: none; }
     button[hidden] { display: none; }
     button { display: flex; align-items: center; gap: 5px; min-height: 32px; padding: 4px 10px;
       border: 1px solid #ffffff70; border-radius: 18px; background: #171b21ed; color: white;
@@ -39,21 +57,116 @@
     [role=status]:empty { display: none; }
   `);
 
+  const pinnedLabels = ['保存中…','正在取消…','重试下载','授权并重试','在下载页授权'];
   function state(record, label, detail = '') {
+    const saving = label === '保存中…';
     record.label.textContent = label === record.actionLabel ? '下载' : label;
+    // At rest an overlay shows only icons. Progress, results and errors keep their words.
+    record.button.toggleAttribute('data-icon', label === record.actionLabel && !record.host.hasAttribute('data-adjacent'));
+    record.pinned = pinnedLabels.includes(label);
+    if (['显示文件','已保存'].includes(label)) record.pinUntil = Date.now() + 4000;
+    else if (label === record.actionLabel) record.pinUntil = 0;
     record.button.setAttribute('aria-label', label);
-    record.button.setAttribute('aria-disabled', String(label === '保存中…' || label === '已保存'));
+    record.button.setAttribute('aria-disabled', String(saving || label === '正在取消…' || label === '已保存'));
     record.button.title = label === '显示文件' ? '在文件夹中显示已保存的文件' : (detail || label);
-    record.again.hidden = !['显示文件','已保存'].includes(label);
+    // While a file is saving, the second button stops it instead of saving another copy.
+    record.again.hidden = !saving && !['显示文件','已保存'].includes(label);
+    record.again.textContent = saving ? '取消' : '重新下载';
+    record.again.title = saving ? '取消保存' : '重新下载';
     record.path.setAttribute('d', label === '显示文件' ? 'M3 6h6l2 3h10v11H3z' : 'M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4');
     record.detail.textContent = detail;
+    reveal(record);
+  }
+
+  function shown(record) {
+    return display === 'always' || record.pinned || record.hover || record.focus || Date.now() < (record.pinUntil || 0);
+  }
+
+  // A short delay lets the pointer travel from the media to its buttons.
+  function reveal(record) {
+    if (!record?.host || record.host.hasAttribute('data-adjacent')) return;
+    clearTimeout(record.hideTimer);
+    if (shown(record)) {
+      record.host.setAttribute('data-shown','');
+      const left = (record.pinUntil || 0) - Date.now();
+      if (left > 0 && !record.pinned) record.hideTimer = setTimeout(() => reveal(record), left + 20);
+    } else if (record.host.hasAttribute('data-shown')) {
+      record.hideTimer = setTimeout(() => { if (!shown(record)) record.host.removeAttribute('data-shown'); }, 700);
+    }
+  }
+
+  const inside = (box, point) => box.width > 0 && box.height > 0 &&
+    point.x >= box.left && point.x <= box.right && point.y >= box.top && point.y <= box.bottom;
+  // Player overlays often sit above the video element, so hit-test the media boxes instead of event targets.
+  function track() {
+    frame = 0;
+    if (display === 'always') return;
+    for (const record of overlays.values()) {
+      if (record.host.hasAttribute('data-adjacent') || !record.host.isConnected) continue;
+      const over = Boolean(pointer && !record.host.hidden && (inside(record.visual.getBoundingClientRect(), pointer) ||
+        inside(record.host.getBoundingClientRect(), pointer)));
+      if (over !== Boolean(record.hover)) { record.hover = over; reveal(record); }
+    }
+  }
+  function schedule() { if (!frame) frame = requestAnimationFrame(track); }
+
+  // Keyboard focus reveals the buttons. A mouse click leaves focus on a button without :focus-visible,
+  // and that must not pin the buttons on screen after the pointer has left.
+  function focusTarget(event, on) {
+    const node = event.target;
+    let visible = false;
+    if (on && node instanceof Element) {
+      const inner = node.shadowRoot?.activeElement || node;
+      try { visible = inner.matches(':focus-visible'); } catch { visible = true; }
+    }
+    for (const record of overlays.values()) {
+      if (record.host === node || record.media === node || (node instanceof Element && node.contains(record.media))) {
+        record.focus = visible;
+        reveal(record);
+      }
+    }
+  }
+
+  // The offscreen document can crash or close with the file unfinished. Ask the extension now and
+  // then whether this request still exists, so the button never stays at「保存中…」forever.
+  function watch(record) {
+    clearInterval(record.watch);
+    const id = record.job;
+    if (!id) return;
+    record.watch = setInterval(async () => {
+      if (record.job !== id) { clearInterval(record.watch); return; }
+      if (record.asking) return;
+      record.asking = true;
+      try {
+        const reply = await chrome.runtime.sendMessage({type:'inline-alive', requestId:id});
+        if (record.job === id && reply?.ok && reply.alive === false) {
+          finish(jobs.get(id), {ok:false, error:'后台下载已中断，请重新下载。'});
+        }
+      } catch { /* An updated extension replaces this world; live() removes its buttons. */ }
+      finally { record.asking = false; }
+    }, 10000);
+  }
+
+  async function cancelSave(record) {
+    const id = record.job;
+    state(record, '正在取消…');
+    try {
+      const reply = await chrome.runtime.sendMessage({type:'inline-cancel', requestId:id});
+      if (record.job !== id) return;
+      if (reply?.ok && reply.cancelled) finish(jobs.get(id), {ok:false, error:'已取消保存。'});
+      else state(record, '保存中…', reply?.ok ? '文件即将保存完成。' : (reply?.error || ''));
+    } catch (error) {
+      if (record.job === id) state(record, '保存中…', actionError(error));
+    }
   }
 
   function reset(record) {
+    clearInterval(record.watch);
     jobs.delete(record.job);
     record.job = null;
     record.target = null;
     record.permissionOrigin = null;
+    record.openDownloadPage = false;
     record.revealToken = null;
     record.forceRetry = false;
     clearTimeout(record.timer);
@@ -66,7 +179,7 @@
       const now = current || globalThis.shizhenInlineTarget(record.media);
       if (!now) return false;
       if (now.kind !== before.kind || now.format !== before.format || now.sourceName !== before.sourceName ||
-          now.src !== before.src || now.poster !== before.poster || now.postURL !== before.postURL ||
+          now.src !== before.src || now.poster !== before.poster || now.postURL !== before.postURL || now.noteImageIndex !== before.noteImageIndex ||
           now.quoted !== before.quoted || now.outerPostURL !== before.outerPostURL ||
           now.redditURL !== before.redditURL || now.biliMain !== before.biliMain) return false;
       if (now.biliMain && now.pageURL !== before.pageURL) {
@@ -84,25 +197,37 @@
     if (!record?.job || jobs.get(record.job) !== record) return;
     if (!record.media) { jobs.delete(record.job); return; }
     if (!stillOnMedia(record)) { reset(record); return; }
+    clearInterval(record.watch);
     jobs.delete(record.job);
     record.job = null;
-    if (result?.ok) {
+    record.openDownloadPage = false;
+    if (result?.ok && result.opened) {
+      state(record,record.actionLabel,'已打开这张图片的下载页。');
+    } else if (result?.ok) {
       record.revealToken = result.revealToken || null;
       const feedback = result.historyError ? '已保存，可在 Chrome 下载记录中查看。' :
         (result.existing ? '已经保存过这个文件。' : '已保存');
       state(record, record.revealToken ? '显示文件' : '已保存', feedback);
       record.timer = setTimeout(() => { record.detail.textContent = ''; }, result.historyError ? 5000 : 2400);
-    } else if (result?.permissionOrigin && ['audio','document'].includes(record.target.kind) &&
+    } else if (result?.permissionOrigin && /^https?:\/\//i.test(record.target.src) &&
         new URL(record.target.src).origin === result.permissionOrigin) {
       record.permissionOrigin = result.permissionOrigin;
       state(record, '授权并重试', '点击允许拾帧读取 ' + new URL(record.target.src).host + ' 上的文件。');
+    } else if (result?.permissionOrigin && record.target.kind === 'image' && Number.isInteger(record.target.noteImageIndex)) {
+      record.openDownloadPage = true;
+      state(record,'在下载页授权','原图来自另一个站点，点击打开这张图片的下载页。');
     } else {
       state(record, '重试下载', String(result?.error || '下载未完成，请重试。'));
     }
   }
 
-  chrome.runtime.onMessage.addListener((message, sender) => {
-    if (sender.id !== chrome.runtime.id || message?.type !== 'inline-result') return;
+  runtime.onMessage.addListener((message, sender, respond) => {
+    if (sender.id !== runtime.id) return;
+    if (message?.type === 'inline-ready') {
+      respond(true);
+      return;
+    }
+    if (message?.type !== 'inline-result') return;
     const record = jobs.get(message.requestId);
     if (record) finish(record, message);
   });
@@ -116,8 +241,10 @@
     return [hex.slice(0,8), hex.slice(8,12), hex.slice(12,16), hex.slice(16,20), hex.slice(20)].join('-');
   }
 
-  function mount(media, kind, adjacent) {
+  function mount(media, kind, adjacent, visual) {
     const host = document.createElement('span');
+    ownHosts.add(host);
+    host.dataset.shizhenInline = runtime.id;
     if (adjacent) host.setAttribute('data-adjacent','');
     const root = host.attachShadow({mode:'open'});
     root.adoptedStyleSheets = [styles];
@@ -130,6 +257,7 @@
     for (const [key,value] of Object.entries({fill:'none',stroke:'currentColor','stroke-width':'2','stroke-linecap':'round','stroke-linejoin':'round'})) path.setAttribute(key,value);
     icon.append(path);
     const label = document.createElement('span');
+    label.className = 'text';
     const detail = document.createElement('span');
     detail.setAttribute('role','status');
     const controls = document.createElement('span');
@@ -138,22 +266,55 @@
     again.type = 'button';
     again.textContent = '重新下载';
     again.title = '重新下载';
+    const remix = document.createElement('button');
+    remix.type = 'button';
+    remix.className = 'remix';
+    remix.setAttribute('aria-label','做同款');
+    remix.title = '做同款：分析这份素材，生成创作提示词';
+    const sparkle = document.createElementNS(icon.namespaceURI,'svg');
+    sparkle.setAttribute('viewBox','0 0 24 24');
+    sparkle.setAttribute('aria-hidden','true');
+    const star = document.createElementNS(icon.namespaceURI,'path');
+    for (const [key,value] of Object.entries({fill:'none',stroke:'currentColor','stroke-width':'1.8','stroke-linejoin':'round',
+      d:'M11 3.5 12.9 9l5.6 1.9-5.6 1.9L11 18.5l-1.9-5.7-5.6-1.9L9.1 9zM18.5 3v3.6M16.7 4.8h3.6'})) star.setAttribute(key,value);
+    sparkle.append(star);
+    const remixText = document.createElement('span');
+    remixText.className = 'text';
+    remixText.textContent = '做同款';
+    remix.append(sparkle,remixText);
     button.append(icon,label);
-    controls.append(button,again);
+    controls.append(button,again,remix);
     root.append(controls,detail);
     const actionLabel = actionLabels[kind];
-    const record = {media, host, button, again, path, label, detail, actionLabel};
+    const record = {media, visual, host, button, again, remix, path, label, detail, actionLabel};
     overlays.set(media, record);
     reset(record);
 
     for (const type of ['pointerdown','pointerup','mousedown','mouseup','dblclick','keydown','keyup']) {
-      controls.addEventListener(type, event => event.stopPropagation());
+      controls.addEventListener(type, event => event.stopPropagation(), {signal:lifetime.signal});
     }
     controls.addEventListener('click', async event => {
       event.preventDefault();
       event.stopPropagation();
       const clicked = event.target.closest('button');
-      if (!event.isTrusted || !clicked || clicked.hidden || clicked.getAttribute('aria-disabled') === 'true' || record.job) return;
+      if (!event.isTrusted || !clicked || clicked.hidden || clicked.disabled || clicked.getAttribute('aria-disabled') === 'true') return;
+      if (clicked === remix) {
+        remix.disabled = true;
+        clearTimeout(record.timer);
+        try {
+          const target = globalThis.shizhenInlineTarget(media);
+          if (!target) throw new Error('资源已变更，请重新选择。');
+          const result = await chrome.runtime.sendMessage({type:'inline-remix', requestId:requestId(), target});
+          if (!result?.ok) throw new Error(result?.error || '未能打开做同款。');
+        } catch (error) {
+          record.detail.textContent = actionError(error);
+        } finally { remix.disabled = false; }
+        return;
+      }
+      if (record.job) {
+        if (clicked === again && record.button.getAttribute('aria-label') === '保存中…') await cancelSave(record);
+        return;
+      }
       let id;
       try {
         const target = globalThis.shizhenInlineTarget(media);
@@ -183,41 +344,45 @@
         jobs.set(id, record);
         if (clicked === again) button.focus({preventScroll:true});
         state(record, '保存中…');
-        const reply = await chrome.runtime.sendMessage({type:'inline-download', requestId:id, target, grantOrigin, force});
+        const type = record.openDownloadPage ? 'inline-note-download-page' : 'inline-download';
+        const reply = await chrome.runtime.sendMessage({type, requestId:id, target, grantOrigin, force});
         if (!(reply?.ok && reply.accepted)) finish(jobs.get(id), reply);
+        else if (record.job === id) watch(record);
       } catch (error) {
-        const updated = !globalThis.chrome?.runtime?.id || /extension context invalidated/i.test(error.message);
-        const message = updated ? '拾帧已更新，请刷新当前网页以使用新版。' : (error.message || '请再试一次。');
+        const message = actionError(error);
         if (id) finish(jobs.get(id), {ok:false, error:message});
         else if (record.revealToken) record.detail.textContent = message;
         else state(record, '重试下载', message);
       }
-    });
+    }, {signal:lifetime.signal});
 
     if (anchored && !adjacent) {
-      record.anchor = '--shizhen-media-' + ++nextAnchor;
-      const existing = getComputedStyle(media).anchorName;
-      record.oldAnchor = media.style.getPropertyValue('anchor-name');
-      record.oldPriority = media.style.getPropertyPriority('anchor-name');
+      record.anchor = '--shizhen-media-' + generation + '-' + ++nextAnchor;
+      const existing = getComputedStyle(visual).anchorName;
+      record.oldAnchor = visual.style.getPropertyValue('anchor-name');
+      record.oldPriority = visual.style.getPropertyPriority('anchor-name');
       record.assignedAnchor = (existing && existing !== 'none' ? existing + ', ' : '') + record.anchor;
-      media.style.setProperty('anchor-name', record.assignedAnchor, 'important');
+      visual.style.setProperty('anchor-name', record.assignedAnchor, 'important');
       host.style.cssText = 'position-anchor:' + record.anchor + ' !important; top:calc(anchor(top) + 6px) !important; right:calc(anchor(right) + 6px) !important;';
     }
-    resize.observe(media);
+    if (visual !== media) visualOwners.set(visual,media);
+    resize.observe(visual);
     return record;
   }
 
   function place(media) {
+    if (!live() || !session) return;
     let record = overlays.get(media);
     if (!media.isConnected || !media.parentNode) return;
     const isImage = media instanceof HTMLImageElement;
     const isVideo = media instanceof HTMLVideoElement;
     const adjacent = !isImage && !isVideo;
-    const target = !isVideo && globalThis.shizhenInlineTarget(media);
+    const searchPage = globalThis.shizhenBaiduSearch?.isSearchPage();
+    const target = (!isVideo || searchPage) && globalThis.shizhenInlineTarget(media);
     const nested = adjacent && target && media.parentElement?.closest('audio,object,a[href]');
     // Embedded player fallback links and duplicate links around a player share a single action.
     const covered = nested && globalThis.shizhenInlineTarget(nested)?.src === target.src;
-    if (isVideo ? media.error || media.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || media.mediaKeys || media.srcObject :
+    if (isVideo ? (searchPage && !target) || media.error || media.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || media.mediaKeys || (media.srcObject && !shizhenNotePlayerURL(media)) :
         !target || covered) {
       if (record) {
         record.host.hidden = true;
@@ -227,7 +392,7 @@
     }
     const kind = isVideo ? 'video' : target.kind;
     if (!record) {
-      record = mount(media, kind, adjacent);
+      record = mount(media, kind, adjacent, (searchPage && globalThis.shizhenBaiduSearch.visualFor(media)) || media);
       // X may replace the server-rendered photo while its original is being saved.
       if (isImage && jobs.size) {
         for (const pending of jobs.values()) {
@@ -238,6 +403,7 @@
           record.target = target;
           jobs.set(record.job, record);
           state(record, '保存中…');
+          watch(record);
           break;
         }
       }
@@ -245,6 +411,7 @@
       record.actionLabel = actionLabels[kind];
       reset(record);
     }
+    record.remix.hidden = adjacent && !globalThis.shizhenLinks.canRemix(target);
     if (record.target && (!isVideo || media.currentSrc !== record.target.src || location.href !== record.target.pageURL) && !stillOnMedia(record, target)) {
       reset(record);
     }
@@ -253,19 +420,23 @@
       adjacentAnchors.set(record.host, anchor);
       // Several different files can share one clickable card. Keep their buttons together in DOM order.
       let next = anchor.nextSibling;
-      while (next && next !== record.host && adjacentAnchors.get(next) === anchor) next = next.nextSibling;
+      while (next && next !== record.host &&
+          (adjacentAnchors.get(next) === anchor || retiredHosts.has(next))) next = next.nextSibling;
       if (next !== record.host) anchor.parentNode.insertBefore(record.host, next);
       const box = media.getBoundingClientRect();
       record.host.hidden = !box.width || !box.height || !media.checkVisibility({visibilityProperty:true, opacityProperty:true});
       return;
     }
+    const visual = record.visual;
     const container = isImage
-      ? ((globalThis.shizhenInlineImageLink(media) || media.closest('button,[role="link"],picture'))?.parentElement || media.parentNode)
+      ? ((globalThis.shizhenInlineImageLink(media) || media.closest('button,[role="link"],picture'))?.parentElement || visual.parentNode)
       : (media.closest('[data-testid="videoComponent"],[data-testid="videoPlayer"],.bpx-player-container,.bilibili-player,figure,article') || media.parentNode);
     if (record.host.parentNode !== container) container.append(record.host);
-    record.host.hidden = media.clientWidth < (isImage ? 72 : 50) || media.clientHeight < (isImage ? 56 : 40);
+    record.host.hidden = visual.clientWidth < (isImage ? 72 : 50) || visual.clientHeight < (isImage ? 56 : 40);
+    // Media that appears under a resting pointer should offer its buttons without another move.
+    if (display !== 'always') schedule();
     if (anchored || record.host.hidden) return;
-    const box = media.getBoundingClientRect();
+    const box = visual.getBoundingClientRect();
     const parent = record.host.offsetParent;
     const base = parent?.getBoundingClientRect();
     const bodyOrigin = parent === document.body && getComputedStyle(parent).position === 'static';
@@ -274,7 +445,40 @@
     record.host.style.cssText = 'transform:translateX(-100%) !important;left:' + (box.right + x - 6) + 'px !important;top:' + (box.top + y + 6) + 'px !important;';
   }
 
-  const resize = new ResizeObserver(entries => { for (const {target} of entries) place(target); });
+  function actionError(error) {
+    return !runtime.id || /extension context invalidated/i.test(error?.message || '')
+      ? '拾帧已更新，若按钮尚未恢复，可点一下工具栏的拾帧。' : error?.message || '请再试一次。';
+  }
+
+  function restoreAnchor(record) {
+    if (record.anchor && record.visual.style.getPropertyValue('anchor-name') === record.assignedAnchor) {
+      record.visual.style.setProperty('anchor-name', record.oldAnchor, record.oldPriority);
+    }
+  }
+
+  function live() {
+    if (lifetime.signal.aborted) return false;
+    if (runtime.id) return true;
+    lifetime.abort();
+    resize.disconnect();
+    detach();
+    return false;
+  }
+
+  function detach() {
+    for (const record of overlays.values()) {
+      clearTimeout(record.timer);
+      clearTimeout(record.hideTimer);
+      clearInterval(record.watch);
+      resize.unobserve(record.visual);
+      record.host.remove();
+      restoreAnchor(record);
+    }
+    jobs.clear();
+    overlays.clear();
+  }
+
+  const resize = new ResizeObserver(entries => { for (const {target} of entries) place(visualOwners.get(target) || target); });
   function prune() {
     for (const [media, record] of overlays) {
       if (media.isConnected) {
@@ -286,45 +490,94 @@
         record.job = null;
       }
       reset(record);
-      resize.unobserve(media);
+      resize.unobserve(record.visual);
+      visualOwners.delete(record.visual);
       record.host.remove();
-      if (record.anchor && media.style.getPropertyValue('anchor-name') === record.assignedAnchor) {
-        media.style.setProperty('anchor-name', record.oldAnchor, record.oldPriority);
-      }
+      restoreAnchor(record);
       overlays.delete(media);
     }
   }
 
   const isMedia = node => node instanceof Element && node.matches(mediaElements);
 
+  const retiredStyle = new CSSStyleSheet();
+  retiredStyle.replaceSync(':host { display: none !important; }');
+  function retireHost(host) {
+    if (ownHosts.has(host) || host.localName !== 'span' || !host.shadowRoot) return;
+    const owner = host.getAttribute('data-shizhen-inline');
+    if (owner && owner !== runtime.id) return;
+    const root = host.shadowRoot;
+    if (host.dataset.shizhenRetired === runtime.id && !root.childElementCount) {
+      retiredHosts.add(host);
+      return;
+    }
+    const controls = root.firstElementChild;
+    if (root.childElementCount !== 2 || !root.lastElementChild.matches('span[role="status"]') ||
+        !controls.matches('span.controls') || controls.childElementCount !== 3) return;
+    const [download,again,remix] = controls.children;
+    const icon = download.querySelector('svg[aria-hidden="true"][viewBox="0 0 24 24"] > path[stroke="currentColor"][stroke-width="2"]');
+    if (!download.matches('button[type="button"][aria-disabled]') ||
+        !['M3 6h6l2 3h10v11H3z','M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4'].includes(icon?.getAttribute('d')) ||
+        !((again.matches('button[title="重新下载"]') && again.textContent === '重新下载') ||
+          (again.matches('button[title="取消保存"]') && again.textContent === '取消')) ||
+        !remix.matches('button[title="分析这份素材，生成创作提示词"],button[title="做同款：分析这份素材，生成创作提示词"]') ||
+        remix.textContent !== '做同款') return;
+    // Old releases put a removed host back beside its media. Leave an empty, layout-free placeholder.
+    retiredHosts.add(host);
+    host.dataset.shizhenRetired = runtime.id;
+    root.replaceChildren();
+    root.adoptedStyleSheets = [retiredStyle];
+  }
+
   function discover(node) {
+    if (node.localName === 'span') retireHost(node);
     if (isMedia(node)) place(node);
     if (node.shadowRoot && node.matches(shadowPlayers)) observe(node.shadowRoot);
-    for (const element of node.querySelectorAll(mediaElements + ',' + shadowPlayers)) {
-      if (isMedia(element)) place(element);
+    // An SPA can reconnect a whole card containing controls from before the upgrade.
+    for (const element of node.querySelectorAll(mediaElements + ',' + shadowPlayers + ',span')) {
+      if (element.localName === 'span') retireHost(element);
+      else if (isMedia(element)) place(element);
       else if (element.shadowRoot) observe(element.shadowRoot);
     }
   }
 
   function observe(root) {
-    if (roots.has(root)) return;
+    if (roots.has(root) || !live()) return;
     roots.add(root);
     for (const type of ['load','loadeddata','canplay','loadstart','emptied','error','encrypted']) {
       root.addEventListener(type, event => {
         if (isMedia(event.target)) place(event.target);
-      }, true);
+      }, {capture:true,signal:scope});
     }
     root.addEventListener('pointerover', event => {
       for (const node of event.composedPath()) {
         if (node instanceof ShadowRoot && !roots.has(node)) observe(node);
       }
-    }, {passive:true, capture:true});
-    new MutationObserver(records => {
+    }, {passive:true,capture:true,signal:scope});
+    // A lightbox can reuse a loaded image and only toggle its container's dialog role.
+    const roles = new MutationObserver(records => {
+      if (!live()) return;
+      const containers = new Set(records.filter(change =>
+        change.oldValue === 'dialog' || change.target.getAttribute('role') === 'dialog').map(change => change.target));
+      for (const container of containers) {
+        for (const img of container.querySelectorAll('img')) {
+          place(img);
+          const link = img.closest('a[href]');
+          if (link) place(link);
+        }
+      }
+    });
+    roles.observe(root,{subtree:true,attributes:true,attributeFilter:['role'],attributeOldValue:true});
+    const changes = new MutationObserver(records => {
+      if (!live()) return;
       if (records.some(change => change.removedNodes.length)) prune();
       const changedFiles = new Set();
       for (const change of records) {
         const el = change.target.nodeType === Node.ELEMENT_NODE ? change.target : change.target.parentElement;
         if (change.attributeName === 'style' || change.attributeName === 'class') {
+          if (change.attributeName === 'class' && location.origin === 'https://www.xiaohongshu.com' && el.matches('.note-slider .swiper-slide')) {
+            for (const img of el.querySelectorAll('img')) changedFiles.add(img);
+          }
           if (overlays.has(el) && el.matches(fileElements)) changedFiles.add(el);
           continue;
         }
@@ -338,20 +591,74 @@
         for (const node of change.addedNodes) if (node.nodeType === Node.ELEMENT_NODE) discover(node);
       }
       for (const el of changedFiles) place(el);
-    }).observe(root, {subtree:true,childList:true,characterData:true,attributes:true,
+    });
+    changes.observe(root,{subtree:true,childList:true,characterData:true,attributes:true,
       attributeFilter:['href','download','src','type','data','title','aria-label','controls','hidden','style','class']});
+    scope.addEventListener('abort',() => { roles.disconnect(); changes.disconnect(); },{once:true});
     discover(root);
   }
 
-  observe(document);
-  if (!anchored) {
-    let scheduled = false;
-    function schedule() {
-      if (scheduled) return;
-      scheduled = true;
-      requestAnimationFrame(() => { scheduled = false; for (const media of overlays.keys()) place(media); });
+  function begin() {
+    session = new AbortController();
+    scope = AbortSignal.any([lifetime.signal, session.signal]);
+    observe(document);
+    if (location.origin === 'https://www.xiaohongshu.com') {
+      // The gallery or playing MediaStream can be mounted before its note URL is committed.
+      navigation.addEventListener('currententrychange', () => requestAnimationFrame(() => {
+        for (const media of document.querySelectorAll('.xgplayer video,.note-slider img')) place(media);
+      }),{signal:scope});
     }
-    document.addEventListener('scroll',schedule,{capture:true,passive:true});
-    window.addEventListener('resize',schedule);
+    if (!anchored) {
+      let scheduled = false;
+      const reposition = () => {
+        if (scheduled) return;
+        scheduled = true;
+        requestAnimationFrame(() => { scheduled = false; for (const media of overlays.keys()) place(media); });
+      };
+      document.addEventListener('scroll',reposition,{capture:true,passive:true,signal:scope});
+      window.addEventListener('resize',reposition,{signal:scope});
+    }
+    const listen = {capture:true,passive:true,signal:scope};
+    document.addEventListener('pointermove',event => { pointer = {x:event.clientX, y:event.clientY}; schedule(); },listen);
+    // A tap has no hover, so it shows the buttons of the media under the finger for a few seconds.
+    document.addEventListener('pointerdown',event => {
+      pointer = {x:event.clientX, y:event.clientY};
+      if (event.pointerType !== 'touch') return schedule();
+      for (const record of overlays.values()) {
+        if (!record.host.hidden && inside(record.visual.getBoundingClientRect(), pointer)) { record.pinUntil = Date.now() + 3000; reveal(record); }
+      }
+    },listen);
+    document.addEventListener('scroll',schedule,listen);
+    document.documentElement.addEventListener('pointerleave',() => { pointer = null; schedule(); },{passive:true,signal:scope});
+    document.addEventListener('focusin',event => focusTarget(event,true),{capture:true,signal:scope});
+    document.addEventListener('focusout',event => focusTarget(event,false),{capture:true,signal:scope});
   }
+
+  function end() {
+    session.abort();
+    session = null;
+    scope = lifetime.signal;
+    roots = new WeakSet();
+    detach();
+  }
+
+  function apply(raw) {
+    if (!live()) return;
+    const settings = sites.normalize(raw);
+    display = settings.inlineDisplay;
+    const on = sites.inlineEnabled(settings, location.href);
+    if (on && !session) begin();
+    else if (!on && session) end();
+    for (const record of overlays.values()) reveal(record);
+  }
+
+  // An invalidated world may still receive DOM events. Only that world may discard its own observers.
+  document.dispatchEvent(new Event('shizhen-inline-reconnect'));
+  document.addEventListener('shizhen-inline-reconnect',live,{signal:lifetime.signal});
+  const storage = chrome.storage?.local;
+  if (storage) storage.get(sites.storageKey).then(values => apply(values[sites.storageKey]), () => apply(undefined));
+  else apply(undefined);
+  chrome.storage?.onChanged?.addListener((changes, area) => {
+    if (area === 'local' && Object.hasOwn(changes, sites.storageKey)) apply(changes[sites.storageKey].newValue);
+  });
 })();

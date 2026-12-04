@@ -7,7 +7,7 @@ import { resolveInlineMedia } from '../extension/inline-source.js';
 const {chromium} = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const browser = await chromium.launch({headless:true,executablePath:process.env.CHROME_BIN || undefined});
 const png = execFileSync('ffmpeg',['-nostdin','-v','error','-f','lavfi','-i','color=s=240x160','-frames:v','1','-f','image2pipe','-vcodec','png','-']);
-const scripts = ['inline-target.js','inline.js'].map(name=>fileURLToPath(new URL('../extension/'+name,import.meta.url)));
+const scripts = ['site-rules.js','inline-target.js','inline.js'].map(name=>fileURLToPath(new URL('../extension/'+name,import.meta.url)));
 try {
   const page = await browser.newPage({viewport:{width:1024,height:720}});
   let body;
@@ -24,6 +24,7 @@ try {
         onMessage:{addListener(callback){ window.finishDownload = callback; }},
         async sendMessage(message){ window.sent.push(message); return {ok:true,accepted:true}; }
       };
+      window.chrome.storage={local:{get:async()=>({shizhenSettings:{inlineScope:'all',inlineDisplay:'always'}})},onChanged:{addListener(){}}};
     });
     for (const path of scripts) await page.addScriptTag({path});
   }
@@ -83,5 +84,21 @@ try {
   await page.locator('#full').getByRole('button',{name:'下载这张图片'}).press('Enter');
   assert.equal(page.url(),forum);
   assert.equal((await resolveInlineMedia((await page.evaluate(()=>window.sent[0])).target,forum)).item.url,'https://forum.example/photos/orig.tiff');
+  scripts.unshift(fileURLToPath(new URL('../extension/link-formats.js',import.meta.url)));
+  await open(forum,'<div id="lightbox"><a href="/photos/full.png"><img src="/photos/preview.png"></a></div>');
+  const lightbox = page.locator('#lightbox');
+  const actions = lightbox.getByRole('button',{name:'下载这张图片',exact:true});
+  await lightbox.locator('img').evaluate(el=>el.decode());
+  await lightbox.locator('[data-adjacent]').waitFor();
+  for (let i=0;i<2;i++) {
+    await lightbox.evaluate(el=>el.setAttribute('role','dialog'));
+    await lightbox.locator(':scope > span:not([data-adjacent])').waitFor();
+    assert.equal(await actions.count(),1,'the reused image has one visible download action');
+    assert.equal(await lightbox.getByRole('button',{name:'做同款',exact:true}).count(),1);
+    await lightbox.evaluate(el=>el.removeAttribute('role'));
+    await lightbox.locator(':scope > span:not([data-adjacent])').waitFor({state:'hidden'});
+    await lightbox.locator('[data-adjacent]').waitFor();
+    assert.equal(await actions.count(),1);
+  }
   console.log('Inline image: X gallery button positions and exact original, avatar/poster exclusion, trusted clicks, recycled image, linked original, data-original and art-directed srcset passed.');
 } finally { await browser.close(); }

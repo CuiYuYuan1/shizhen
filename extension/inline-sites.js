@@ -1,6 +1,6 @@
 import {mediaURL, permissionPattern} from './shared.js';
 
-export const inlineSiteID = origin => 'inline-' + encodeURIComponent(origin);
+const inlineSiteID = origin => 'inline-' + encodeURIComponent(origin);
 
 function isSite(id, origin) {
   if (typeof origin !== 'string') return false;
@@ -8,53 +8,36 @@ function isSite(id, origin) {
   catch { return false; }
 }
 
-async function register(origin, current) {
-  const id = inlineSiteID(origin);
-  const {js} = chrome.runtime.getManifest().content_scripts[0];
-  if (!current) {
-    try {
-      await chrome.scripting.registerContentScripts([{id,matches:[origin],js,runAt:'document_idle'}]);
-      return;
-    } catch (error) {
-      [current] = await chrome.scripting.getRegisteredContentScripts({ids:[id]});
-      if (!current) throw error;
-    }
-  }
-  if (current.js?.length !== js.length || js.some((file,i) => file !== current.js[i])) {
-    await chrome.scripting.updateContentScripts([{id,js}]);
-  }
+// Before 1.12.1 each site had a separate registration and local preference.
+export async function removeLegacyInlineSites() {
+  const [registered, saved] = await Promise.all([
+    chrome.scripting.getRegisteredContentScripts(),
+    chrome.storage.local.get(null)
+  ]);
+  const ids = registered.filter(script => script.matches?.length === 1 && isSite(script.id,script.matches[0])).map(script => script.id);
+  if (ids.length) await chrome.scripting.unregisterContentScripts({ids});
+  const keys = Object.keys(saved).filter(id => id.startsWith('inline-') && isSite(id,saved[id]));
+  if (keys.length) await chrome.storage.local.remove(keys);
 }
 
-export async function enableInlineSite(origin) {
-  const id = inlineSiteID(origin);
-  if (!isSite(id,origin)) throw new Error('站点地址无效。');
-  const [current] = await chrome.scripting.getRegisteredContentScripts({ids:[id]});
-  await register(origin,current);
-  await chrome.storage.local.set({[id]:origin});
-  if (!await chrome.permissions.contains({origins:[origin]})) {
-    await syncInlineSites({removed:[origin]});
-    throw new Error('该网站的访问权限已撤销。');
-  }
+// A live listener belongs to the current extension context. A leftover DOM button does not.
+export async function ensureInlineButtons(tabId, documentId) {
+  const address = documentId ? {documentId} : {frameId:0};
+  const alive = await chrome.tabs.sendMessage(tabId,{type:'inline-ready'},address).catch(() => false);
+  if (alive === true) return;
+  const target = documentId ? {tabId,documentIds:[documentId]} : {tabId,frameIds:[0]};
+  await chrome.scripting.executeScript({target,files:chrome.runtime.getManifest().content_scripts[0].js});
 }
 
-// Unpacked extension updates can clear Chrome's script registrations. Store only explicit inline choices.
-export async function syncInlineSites({restore=false, removed=[]}={}) {
-  const all = await chrome.scripting.getRegisteredContentScripts();
-  const live = new Map(all.filter(s => s.matches?.length === 1 && isSite(s.id,s.matches[0])).map(s => [s.id,s]));
-  const saved = await chrome.storage.local.get(restore || removed.length ? null : [...live.keys()]);
-  const choices = new Map([...live].map(([id,s]) => [id,s.matches[0]]));
-  for (const [id,origin] of Object.entries(saved)) {
-    if (isSite(id,origin)) choices.set(id,origin);
-  }
-  await Promise.all([...choices].map(async ([id,origin]) => {
-    const current = live.get(id);
-    if (!restore && !removed.length && saved[id] === origin) return;
-    if (removed.includes(origin) || !await chrome.permissions.contains({origins:[origin]})) {
-      if (saved[id]) await chrome.storage.local.remove(id);
-      if (current) await chrome.scripting.unregisterContentScripts({ids:[id]});
-      return;
+export async function restoreOpenPageButtons() {
+  const tabs = await chrome.tabs.query({url:['http://*/*','https://*/*'],discarded:false});
+  const results = await Promise.allSettled(tabs.map(tab=>ensureInlineButtons(tab.id)));
+  for (const result of results) {
+    if (result.status !== 'rejected') continue;
+    // Tabs may close, navigate, or withhold access while Chrome is applying an extension update.
+    const message = String(result.reason?.message || result.reason);
+    if (!/cannot access|cannot be scripted|missing host permission|extensions gallery|no tab|frame.*removed|tab.*closed/i.test(message)) {
+      console.warn('拾帧未能连接已打开的网页按钮。',message);
     }
-    if (restore) await register(origin,current);
-    if (saved[id] !== origin) await chrome.storage.local.set({[id]:origin});
-  }));
+  }
 }

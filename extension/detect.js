@@ -9,6 +9,9 @@ export function scanPage(suffixes = []) {
   const seenResources = new Set();
   const postId = path => path?.match(/\/status(?:es)?\/(\d+)(?:[/?#]|$)/)?.[1];
   const xPageId = isX ? postId(location.pathname) : null;
+  function decodePath(raw) {
+    try { return decodeURIComponent(raw); } catch { return raw; }
+  }
   function url(value) {
     if (!value || typeof value !== 'string') return null;
     try {
@@ -19,7 +22,7 @@ export function scanPage(suffixes = []) {
   function format(u, mime = '') {
     if (!u) return '';
     if (/mpegurl/i.test(mime)) return 'hls';
-    const value = ((mime || '').split('/')[1] || u.searchParams.get('format') || u.pathname.match(/\.([a-z\d]+)(?::\w+)?$/i)?.[1] || '').toLowerCase().split(';')[0];
+    const value = ((mime || '').split('/')[1] || u.searchParams.get('format') || decodePath(u.pathname).match(/\.([a-z\d]+)(?::\w+)?$/i)?.[1] || '').toLowerCase().split(';')[0];
     return ({ jpg: 'jpeg', jpe:'jpeg', tif:'tiff', m3u8: 'hls', quicktime: 'mov',
       'x-matroska':'mkv', matroska:'mkv', 'x-m4v':'m4v' })[value] || value;
   }
@@ -45,14 +48,22 @@ export function scanPage(suffixes = []) {
       const hint = el.getAttribute('title') || '';
       if (isX && anchor && u.hostname === 't.co' && /^https?:\/\//i.test(hint)) u = url(hint) || u;
       const mime = (el.getAttribute('type') || '').slice(0,180);
-      const name = (el.getAttribute('download') || '').slice(0,1024);
+      const download = anchor && el.hasAttribute('download');
+      const name = (el.getAttribute('download') || (download && knownSuffix(hint) ? hint : '')).slice(0,1024);
       const label = (audio?.title || (anchor ? el.textContent?.trim() : '') || (isX && u.href === hint ? '' : hint) || '').slice(0,160);
-      if (!mime && ![name, label, u.pathname, ...['filename','file','name','download'].map(k => u.searchParams.get(k))].some(knownSuffix)) continue;
-      const kind = audio ? 'audio' : (anchor ? '' : 'document');
-      const key = JSON.stringify([u.href,name,mime,kind,label]);
+      if (!download && /\.svg$/i.test(u.pathname) && (!label && el.querySelector('img,svg') ||
+          el.closest('[class~="icon" i],[class~="logo" i],[aria-hidden=true]'))) continue;
+      // The final classifier validates filename parameters and rejects navigation pages.
+      const queryFile = [...u.searchParams].some(([key,value]) =>
+        key.toLowerCase() === 'response-content-disposition' ||
+        (/^(filename|file|name|download|attachment)$/i.test(key) && knownSuffix(value)) ||
+        (/^(format|ext)$/i.test(key) && suffixes.includes(value.toLowerCase())));
+      if (!mime && !queryFile && !download && ![name,label,decodePath(u.pathname)].some(knownSuffix)) continue;
+      const kind = audio ? 'audio' : '';
+      const key = JSON.stringify([u.href,name,mime,kind,download]);
       if (seenResources.has(key)) continue;
       seenResources.add(key);
-      resources.push({url:u.href, mime, name, label, kind});
+      resources.push({url:u.href, mime, name, label, kind,download});
     }
   }
   function add(kind, source, options = {}) {
@@ -127,7 +138,9 @@ export function scanPage(suffixes = []) {
         return !(quote?.matches('[data-testid="quoteTweet"],[data-slot="embedded-tweet-frame"]') || quote?.querySelector('time,[data-testid="User-Name"]')) &&
           (root !== article || node.closest('article') === article);
       };
-      const resources = performance.getEntriesByType('resource').map(e => url(e.name)).filter(u => u?.hostname === 'video.twimg.com');
+      // The content script's log outlives the 250-entry timeline buffer on a long timeline.
+      const loaded = globalThis.shizhenResourceLog?.names() || performance.getEntriesByType('resource').map(e => e.name);
+      const resources = loaded.map(name => url(name)).filter(u => u?.hostname === 'video.twimg.com');
       for (const img of root.querySelectorAll('img')) {
         const attachment = img.closest('a[href*="/photo/"]');
         if (own(img) && (!attachment || !xPostId || postId(url(attachment.href)?.pathname) === xPostId)) xPhoto(img);
@@ -191,6 +204,17 @@ export function scanPage(suffixes = []) {
     }
   }
   const imgSrc = x => x?.currentSrc || x?.getAttribute('src');
+  function belongs(node) {
+    if (site === 'bsky.app' && /^\/profile\/[^/]+\/post\//.test(location.pathname)) {
+      const selector = 'article,[data-testid^="postThreadItem-"],[data-testid^="feedItem-"],[data-testid*="quote" i]';
+      const owner = node.closest(selector);
+      return !!owner && Array.from(owner.querySelectorAll('a[href*="/post/"]')).some(a =>
+        a.closest(selector) === owner && url(a.href)?.pathname === location.pathname);
+    }
+    if (isReddit && node.closest('shreddit-post,.thing.link') && node.closest('shreddit-post,.thing.link') !== article) return false;
+    const owner = node.closest('article');
+    return !article?.matches('article') || !owner || owner === article;
+  }
   function redditVideo(value, thumbnail) {
     const u = url(value);
     if (u?.hostname !== 'v.redd.it') return false;
@@ -211,7 +235,7 @@ export function scanPage(suffixes = []) {
     return choices.sort((a, b) => b[1] - a[1])[0]?.[0];
   }
   function genericImage(img) {
-    if (img.closest(excluded + ',[class*="avatar" i],[class*="emoji" i],shreddit-player,reddit-video-player,video')) return;
+    if (img.closest(excluded + ',[class*="avatar" i],[class*="emoji" i],[class~="icon" i],[class~="logo" i],shreddit-player,reddit-video-player,video')) return;
     const shown = url(imgSrc(img));
     const hasMediaSlot = !!img.closest('[slot="post-media-container"],shreddit-gallery-carousel,figure,picture,.lightbox-wrapper');
     const original = url(img.closest('a[href]')?.href);
@@ -228,11 +252,26 @@ export function scanPage(suffixes = []) {
     }
     const width = Math.max(img.naturalWidth, img.width, Number(img.getAttribute('width')) || 0);
     const height = Math.max(img.naturalHeight, img.height, Number(img.getAttribute('height')) || 0);
-    if (!hasMediaSlot && width && height && (width < 80 || height < 64)) return;
-    if (!article && !hasMediaSlot && (!width || !height || width < 180 || height < 100)) return;
     const encoded = format(full);
     if (['svg','ico'].includes(encoded)) return;
+    const explicit = imageFormats.has(encoded) && !img.closest('button,[role="button"],[role="banner"]') &&
+      (Math.min(width,height) >= 48 || (Math.min(width,height) >= 16 && Boolean(img.alt.trim())));
+    if (!hasMediaSlot && !explicit && width && height && (width < 80 || height < 64)) return;
+    if (!article && !hasMediaSlot && !explicit && (!width || !height || width < 180 || height < 100)) return;
     add('image', full.href, { format: imageFormats.has(encoded) ? encoded : 'image', label:img.alt, thumbnail:shown?.href });
+  }
+  function backgroundImage(el) {
+    if (!belongs(el) || el.closest(excluded + ',button,[role="button"],[class~="logo" i],[class~="icon" i]') ||
+        el.querySelector('img,video') || !el.checkVisibility({visibilityProperty:true,opacityProperty:true})) return;
+    const box = el.getBoundingClientRect();
+    if (box.width < 72 || box.height < 56) return;
+    const bg = getComputedStyle(el).backgroundImage;
+    const match = /^url\(["']?(.+?)["']?\)$/.exec(bg);
+    const src = url(match?.[1]);
+    if (!src) return;
+    const type = format(src);
+    if (!imageFormats.has(type) && !(el.matches('[role="img"]') && !type)) return;
+    add('image',src.href,{format:type || 'image',thumbnail:src.href,label:el.getAttribute('aria-label') || el.title});
   }
   for (const container of mediaRoots) {
     if (isReddit) {
@@ -243,7 +282,7 @@ export function scanPage(suffixes = []) {
       }
     }
     for (const el of container.querySelectorAll('video')) {
-      if (el.closest(excluded)) continue;
+      if (el.closest(excluded) || !belongs(el)) continue;
       const sources = [...el.querySelectorAll('source[src]')].map(s => [s.src, s.type]);
       sources.push([el.currentSrc,el.getAttribute('type')], [el.getAttribute('src'),el.getAttribute('type')]);
       for (const [src, mime] of sources) {
@@ -252,16 +291,9 @@ export function scanPage(suffixes = []) {
         add('video', u.href, { format:format(u, mime), label:el.title, thumbnail:el.poster });
       }
     }
-    for (const img of container.querySelectorAll('img')) genericImage(img);
-    collectLinks(container, el => {
-      if (site === 'bsky.app' && /^\/profile\/[^/]+\/post\//.test(location.pathname)) {
-        const selector = 'article,[data-testid^="postThreadItem-"],[data-testid^="feedItem-"],[data-testid*="quote" i]';
-        const owner = el.closest(selector);
-        return !!owner && Array.from(owner.querySelectorAll('a[href*="/post/"]')).some(a =>
-          a.closest(selector) === owner && url(a.href)?.pathname === location.pathname);
-      }
-      return !article || !el.closest('article') || el.closest('article') === article;
-    });
+    for (const img of container.querySelectorAll('img')) if (belongs(img)) genericImage(img);
+    for (const el of container.querySelectorAll('[role="img"],figure,[style*="background" i]')) backgroundImage(el);
+    collectLinks(container, belongs);
   }
   if (!items.size && (!isReddit || redditId)) {
     for (const key of ['og:video:secure_url','og:video:url','og:video','og:image:secure_url','og:image']) {

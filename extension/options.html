@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>拾帧设置</title>
+  <link rel="stylesheet" href="options.css">
+  <script type="module" src="options.js"></script>
+</head>
+<body>
+  <main>
+    <h1>拾帧设置</h1>
+    <p class="lead">设置只保存在这个浏览器里。</p>
+
+    <section aria-labelledby="inline-heading">
+      <h2 id="inline-heading">网页上的下载按钮</h2>
+      <fieldset>
+        <legend>什么时候显示</legend>
+        <label><input type="radio" name="inlineDisplay" value="hover"> 鼠标移到图片或视频上时显示（推荐）</label>
+        <label><input type="radio" name="inlineDisplay" value="always"> 一直显示</label>
+        <p class="note">文件链接旁的小按钮一直显示。保存中、保存完成和出错时，图片和视频上的按钮也会留在原处。</p>
+      </fieldset>
+      <fieldset>
+        <legend>在哪些网站显示</legend>
+        <label><input type="radio" name="inlineScope" value="builtin"> 只在支持的网站：抖音、小红书、B 站、X、知乎、贴吧、YouTube 等</label>
+        <label><input type="radio" name="inlineScope" value="all"> 所有网站</label>
+        <p class="note">其他网站可以在工具栏里单独打开或关闭。工具栏的「本页资源」在任何网站都能用。</p>
+      </fieldset>
+      <div class="sites">
+        <h3>单独设置过的网站</h3>
+        <p id="sites-empty" class="note">还没有。打开某个网站后，在工具栏顶部切换「在此网站显示按钮」。</p>
+        <ul id="sites"></ul>
+      </div>
+    </section>
+
+    <section aria-labelledby="save-heading">
+      <h2 id="save-heading">保存</h2>
+      <fieldset>
+        <legend>WebP、AVIF 静态图片</legend>
+        <label><input type="radio" name="imageFormat" value="original"> 保留原格式（推荐，体积通常小很多）</label>
+        <label><input type="radio" name="imageFormat" value="png"> 转成 PNG，工具栏另提供「保存原格式」</label>
+      </fieldset>
+      <fieldset>
+        <legend>文件位置和名称</legend>
+        <label><input type="checkbox" name="fileSubfolder"> 按来源网站放进子文件夹，例如「拾帧/小红书/」</label>
+        <label><input type="checkbox" name="fileDate"> 文件名前加保存日期，例如「2026-12-04 标题.jpg」</label>
+      </fieldset>
+    </section>
+
+    <section aria-labelledby="history-heading">
+      <h2 id="history-heading">最近保存</h2>
+      <label class="inline">保留最近 <select name="historyLimit"></select> 条记录</label>
+      <p class="note">记录包括文件名、来源和一张小预览图，只存在本机。删除记录不会删除已下载的文件。</p>
+    </section>
+
+    <section aria-labelledby="effects-heading">
+      <h2 id="effects-heading">视觉动效</h2>
+      <fieldset>
+        <legend>光丝机械蜘蛛巡检</legend>
+        <label><input type="checkbox" name="spiderEffect"> 扫描网页资源与做同款分析时显示光丝机械蜘蛛巡检动效</label>
+        <p class="note">纯本地 Canvas 绘制，开启系统「减弱动态效果」时自动关闭。</p>
+      </fieldset>
+    </section>
+
+    <p id="status" role="status" aria-live="polite"></p>
+  </main>
+</body>
+</html>

@@ -2,6 +2,10 @@ import { getXPostMedia, scanPage } from './detect.js';
 import { blueskyMedia } from './bluesky.js';
 import { mediaURL, normalizedItem, resourceFromLink } from './shared.js';
 import { probeResourceLink } from './network.js';
+import {normalizeBaiduVideoURL, scanHaokanMedia} from './baidu-media.js';
+import {communityVideo,noteImages} from './community-video.js';
+import {currentBiliVideo} from './bili-current.js';
+import {watchResources} from './watch-page.js';
 
 function optionalURL(value) {
   try { return mediaURL(value); } catch { return null; }
@@ -28,14 +32,14 @@ function selectedXVideo(record, mediaKey, index, onlyVideo) {
 }
 
 export async function resolveInlineMedia(target, senderURL, documentTarget) {
-  if (target?.kind === undefined || target.kind === 'video') return resolveInlineVideo(target, senderURL, documentTarget);
+  if (target?.kind === undefined || (target.kind === 'video' && !target.attachment)) return resolveInlineVideo(target, senderURL, documentTarget);
   const page = mediaURL(target.pageURL);
   if (page.origin !== mediaURL(senderURL).origin) throw new Error('页面来源已切换，请再点一次当前资源。');
   const source = mediaURL(target.src);
   const post = optionalURL(target.postURL);
   const sourceURL = post?.origin === page.origin ? post.href : page.href;
-  if (target.kind === 'document' || target.kind === 'audio') {
-    let item = resourceFromLink(source.href,{name:target.name, mime:target.mime, label:target.label});
+  if (target.attachment || ['document','audio','archive','file'].includes(target.kind)) {
+    let item = resourceFromLink(source.href,{name:target.name, mime:target.mime, label:target.label, download:target.download === true});
     if (!item && target.kind === 'audio' && target.audioPlayer === true && target.format === '') {
       item = await probeResourceLink(source);
     }
@@ -45,6 +49,11 @@ export async function resolveInlineMedia(target, senderURL, documentTarget) {
     return {item:normalizedItem(item), sourceURL, title:typeof target.title === 'string' ? target.title.slice(0,200) : '网页附件'};
   }
   if (target.kind !== 'image') throw new Error('不支持此资源类型。');
+  if (target.noteImageIndex !== undefined) {
+    const gallery = await noteImages(page,documentTarget,target);
+    if (gallery?.items.length !== 1) throw new Error('笔记图片已切换，请在当前图片上重新下载。');
+    return {title:gallery.title,sourceURL:gallery.sourceURL,item:gallery.items[0]};
+  }
   if (xSite(page)) {
     if (source.origin !== 'https://pbs.twimg.com' || !source.pathname.startsWith('/media/') || source.searchParams.get('name') !== 'orig') {
       throw new Error('未找到这张帖子图片的原图地址。');
@@ -59,10 +68,22 @@ export async function resolveInlineVideo(target, senderURL, documentTarget) {
   const page = optionalURL(target?.pageURL);
   // Chrome can report the document's original URL after an in-page navigation.
   if (!page || page.origin !== mediaURL(senderURL).origin) throw new Error('页面来源已切换，请再点一次当前视频。');
-  const direct = optionalURL(target.src);
+  const direct = optionalURL(normalizeBaiduVideoURL(target.src,page.href));
   const title = typeof target.title === 'string' ? target.title.slice(0, 200) : '';
   const linked = optionalURL(target.postURL);
   const result = (item, name, sourceURL = linked?.origin === page.origin ? linked.href : page.href) => ({item:normalizedItem(item), title:name || title || '帖子媒体', sourceURL});
+  const watch = await watchResources(page,documentTarget,target);
+  if (watch) {
+    if (watch.selection) return result(watch.selection,watch.title);
+    throw new Error(watch.hint || '请在工具栏选择该页提供的视频文件。');
+  }
+
+  const matched = await communityVideo(page,documentTarget,target);
+  if (matched) return matched;
+  if (page.origin === 'https://haokan.baidu.com' && linked?.origin === page.origin) {
+    const [{result:items} = {}] = await chrome.scripting.executeScript({target:documentTarget,func:scanHaokanMedia,args:[linked.href]});
+    if (items?.length === 1) return result(items[0],items[0].label,linked.href);
+  }
 
   if (xSite(page)) {
     const mediaKey = xKey(optionalURL(target.poster)) || xKey(direct);
@@ -103,6 +124,8 @@ export async function resolveInlineVideo(target, senderURL, documentTarget) {
         (current.searchParams.get('p') || '1') !== (page.searchParams.get('p') || '1')) {
       throw new Error('分 P 已切换，请在新的视频上重试。');
     }
+    const live = await currentBiliVideo(documentTarget,target);
+    if (live) return result(live.item, live.title);
     const item = post.items.find(it => it.kind === 'video' && it.audioUrl);
     if (item) return result(item, post.title);
     if (!direct || /\.m4s$/i.test(direct.pathname)) throw new Error('请刷新当前分 P，待播放器加载完整的画面和音轨后重试。');

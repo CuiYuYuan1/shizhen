@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {scanActiveTab, scanPostLink} from '../extension/actions.js';
 import {filename, mediaURL, normalizedItem, permissionPattern, resourceFilename, resourceFromLink} from '../extension/shared.js';
 import {blueskyMedia} from '../extension/bluesky.js';
+import {communityVideo} from '../extension/community-video.js';
 
 const id='123456789123456789';
 const mediaDetails=[
@@ -91,4 +92,31 @@ const path=filename('../some / post\u000b','clip:1','mp4');
 assert.equal(path.split('/').length,2);
 assert.ok(!path.includes('..'));
 assert.ok(Buffer.byteLength(filename('山'.repeat(140),'花'.repeat(100),'mp4').split('/')[1])<255);
+const feed = new URL('https://www.douyin.com/');
+const sourceURL = 'https://www.douyin.com/video/1234567890123456';
+const tabTarget = {tabId:42,documentIds:['original']};
+const video = {kind:'video',format:'mp4',url:'https://v.example.douyinvod.com/main.mp4'};
+let playerResult = {item:video,sourceURL};
+chrome.scripting.executeScript = async ({target}) => {
+  assert.deepEqual(target,tabTarget);
+  return [{result:playerResult}];
+};
+assert.equal((await communityVideo(feed,tabTarget,{postURL:sourceURL})).item.url,video.url);
+assert.equal(await communityVideo(feed,tabTarget,{postURL:sourceURL.replace('www.douyin.com','elsewhere.example')}),null);
+for (const url of ['not a URL','http://v.douyinvod.com/main.mp4','https://douyinvod.com.example/main.mp4']) {
+  playerResult = {item:{...video,url},sourceURL};
+  assert.equal(await communityVideo(feed,tabTarget),null);
+}
+const noteURL = 'https://www.xiaohongshu.com/explore/0123456789abcdef01234567';
+const photo = {kind:'image',format:'image',url:'https://preview.xhscdn.com/photo.jpg',label:'笔记图片 1'};
+let gallery = null;
+chrome.scripting.executeScript = async ({func}) => {
+  if (func.name === 'scanPage') return [{documentId:'original',result:{pageUrl:noteURL,title:'笔记',
+    items:[{...photo,url:'https://recommend.example/another.jpg'}],
+    resources:[{url:'https://footer.example/footer.pdf'}]}}];
+  return [{result:func.name === 'readNoteImages' ? gallery : null}];
+};
+assert.equal((await scanActiveTab()).items.length,0);
+gallery = {title:'当前图集',sourceURL:noteURL,items:[photo]};
+assert.deepEqual((await scanActiveTab()).items.map(item=>item.url),[photo.url]);
 console.log('Exact X attachment, Bluesky identity, filename and permission checks passed.');
