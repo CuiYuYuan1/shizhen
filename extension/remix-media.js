@@ -1,5 +1,5 @@
 import {
-  ALL_FORMATS, BlobSource, BufferTarget, Conversion, Input, Mp4OutputFormat, OggOutputFormat, Output, canEncodeAudio
+  ALL_FORMATS, BlobSource, BufferTarget, CanvasSink, Conversion, Input, Mp4OutputFormat, OggOutputFormat, Output, canEncodeAudio
 } from './vendor/mediabunny.min.mjs';
 import {imageType} from './image.js';
 import {mediaNetwork} from './network.js';
@@ -115,8 +115,59 @@ export function videoSamplingPlan(duration,detected) {
     batchCount:Math.ceil(pageCount/pagesPerBatch),pageRange};
 }
 
+// A completed seek may still leave the previous frame on the element's rendering surface.
+async function presentedFrame(video,time,signal) {
+  if (video.currentTime === time && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) return video;
+  const until = AbortSignal.any([signal,AbortSignal.timeout(20_000)]);
+  until.throwIfAborted();
+  let callback, aborted;
+  try {
+    const presented = new Promise((resolve,reject) => {
+      aborted = () => reject(until.reason);
+      until.addEventListener('abort',aborted,{once:true});
+      callback = video.requestVideoFrameCallback(resolve);
+    });
+    await Promise.all([presented,waitForMedia(video,'seeked',() => { video.currentTime = time; },until)]);
+    return video;
+  } finally {
+    video.cancelVideoFrameCallback(callback);
+    until.removeEventListener('abort',aborted);
+  }
+}
+
+async function* framesAt(blob,video,times,width,height,signal) {
+  signal.throwIfAborted();
+  const input = new Input({source:new BlobSource(blob),formats:ALL_FORMATS});
+  const dispose = () => input.dispose();
+  signal.addEventListener('abort',dispose,{once:true});
+  try {
+    const track = await input.canRead() && await input.getPrimaryVideoTrack();
+    if (track && await track.canDecode()) {
+      const sink = new CanvasSink(track,{width,height,fit:'fill',poolSize:1});
+      let index = 0;
+      for await (const frame of sink.canvasesAtTimestamps(times)) {
+        signal.throwIfAborted();
+        const time = times[index++];
+        yield frame?.canvas ?? await presentedFrame(video,time,signal);
+      }
+    } else {
+      // Some codecs are playable through HTML media but unavailable through WebCodecs.
+      for (const time of times) {
+        signal.throwIfAborted();
+        yield await presentedFrame(video,time,signal);
+      }
+    }
+  } catch (error) {
+    signal.throwIfAborted();
+    throw error;
+  } finally {
+    signal.removeEventListener('abort',dispose);
+    input.dispose();
+  }
+}
+
 // Tiny luma probes find hard cuts cheaply. A cut has to stand out from the motion around it.
-async function detectCuts(video,signal,onProgress) {
+async function detectCuts(blob,video,signal,onProgress) {
   const duration = video.duration;
   const step = 1 / Math.min(4,Math.max(2,240 / duration));
   const count = Math.max(1,Math.floor(duration / step));
@@ -126,11 +177,12 @@ async function detectCuts(video,signal,onProgress) {
   if (!context) throw new Error('浏览器无法创建镜头检测画布。');
   // A slow decoder ends the scan early. The unscanned tail keeps uniform sampling.
   const deadline = performance.now() + 20_000, changes = [];
-  let previous, reported = 0;
-  for (let k = 0; k < count && performance.now() < deadline; k++) {
-    const time = (k + 0.5) * step;
-    await waitForMedia(video,'seeked',() => { video.currentTime = time; },signal);
-    context.drawImage(video,0,0,width,height);
+  let previous, reported = 0, k = 0;
+  const times = Array.from({length:count},(_,index) => (index + 0.5) * step);
+  for await (const frame of framesAt(blob,video,times,width,height,signal)) {
+    if (performance.now() >= deadline) break;
+    const time = times[k];
+    context.drawImage(frame,0,0,width,height);
     const {data} = context.getImageData(0,0,width,height);
     const luma = new Uint8Array(width * height);
     let change = 0;
@@ -140,7 +192,8 @@ async function detectCuts(video,signal,onProgress) {
     }
     if (previous) changes.push({time:time - step / 2,score:change / luma.length / 255});
     previous = luma;
-    if (k + 1 === count || (k + 1) / count - reported >= 0.1) onProgress?.(reported = (k + 1) / count);
+    k++;
+    if (k === count || k / count - reported >= 0.1) onProgress?.(reported = k / count);
   }
   const around = (i,reach) => changes.slice(Math.max(0,i - reach),i + reach + 1).filter((_,j) => j !== Math.min(i,reach))
     .map(other => other.score).sort((a,b) => b - a);
@@ -225,7 +278,7 @@ async function withVideo(source,signal,read) {
   }
 }
 
-async function storyboardPage(video,plan,index,signal) {
+async function storyboardPage(source,video,plan,index,signal) {
   const {start,end} = plan.pageRange(index);
   const firstFrame = index * framesPerPage;
   const count = Math.min(framesPerPage,plan.frameCount - firstFrame);
@@ -242,20 +295,22 @@ async function storyboardPage(video,plan,index,signal) {
   const frames = [];
   const frameCanvas = new OffscreenCanvas(width,height);
   const frameCtx = frameCanvas.getContext('2d');
-  for (let i=0; i<count; i++) {
-    const time = plan.times[firstFrame + i];
-    await waitForMedia(video,'seeked',() => { video.currentTime = time; },signal);
+  const pageTimes = plan.times.slice(firstFrame, firstFrame + count);
+  let i = 0;
+  for await (const frame of framesAt(source,video,pageTimes,width,height,signal)) {
+    const time = pageTimes[i];
     const x = (i % columns) * cellWidth, y = Math.floor(i / columns) * (height + labelHeight);
-    ctx.drawImage(video,x + (cellWidth - width)/2,y,width,height);
+    ctx.drawImage(frame,x + (cellWidth - width)/2,y,width,height);
     const timestamp = time.toFixed(2) + 's';
     ctx.fillText(timestamp,x + 6,y + height + 22);
     times.push(timestamp);
     if (frameCtx) {
       frameCtx.clearRect(0,0,width,height);
-      frameCtx.drawImage(video,0,0,width,height);
+      frameCtx.drawImage(frame,0,0,width,height);
       frames.push({blob:await frameCanvas.convertToBlob({type:'image/jpeg',quality:0.9}),label:timestamp});
       signal.throwIfAborted();
     }
+    i++;
   }
   const blob = await sheet.convertToBlob({type:'image/jpeg',quality:0.91});
   signal.throwIfAborted();
@@ -286,11 +341,11 @@ async function prepareVideo(blob,signal,onStatus) {
       if (video.duration <= shotScanLimit) {
         onStatus?.('正在检测镜头切换…');
         // Detection only refines sampling. Any failure keeps the uniform plan.
-        cuts = await detectCuts(video,signal,part => onStatus?.('正在检测镜头切换… ' + Math.round(part * 100) + '%'))
+        cuts = await detectCuts(blob,video,signal,part => onStatus?.('正在检测镜头切换… ' + Math.round(part * 100) + '%'))
           .catch(() => { signal.throwIfAborted(); return []; });
       }
       plan = videoSamplingPlan(video.duration,cuts);
-      return storyboardPage(video,plan,0,signal);
+      return storyboardPage(blob,video,plan,0,signal);
     });
     signal.throwIfAborted();
     const speech = await hasSpeechTrack(blob) ? {duration:plan.duration,
@@ -304,7 +359,7 @@ async function prepareVideo(blob,signal,onStatus) {
       plan.pageRange(index);
       if (index === 0) return first;
       // The preview and an analysis can seek independently into the same local Blob.
-      return withVideo(source,active,video => storyboardPage(video,plan,index,active));
+      return withVideo(source,active,video => storyboardPage(blob,video,plan,index,active));
     }
     const description = '视频时长 ' + plan.duration.toFixed(2) + ' 秒，共 ' + plan.frameCount + ' 个取样画面，' +
       plan.pageCount + ' 页。' + (plan.cuts.length ? '取样按自动检测到的 ' + plan.cuts.length + ' 处镜头切换分配。' : '') +

@@ -13,16 +13,18 @@ const browser = await chromium.launch({executablePath:process.env.CHROME_BIN || 
   channel:process.env.CHROME_BIN ? undefined : 'chromium'});
 try {
   const ff = (...args) => execFileSync('ffmpeg',['-nostdin','-v','error','-y',...args],{cwd:dir});
+  // FFmpeg's SD color source uses BT.601. Label it so HTML media and WebCodecs decode the same RGB.
+  const sdColor = ['-colorspace','smpte170m','-color_primaries','smpte170m','-color_trc','smpte170m','-color_range','tv'];
   ff('-f','lavfi','-i','color=red:s=1920x1080','-frames:v','1','visual.jpg');
   ff('-f','lavfi','-i','color=red:s=160x100:r=10:d=2','-vf',"drawbox=color=blue:t=fill:enable='gte(n,10)'",
-    '-c:v','libx264','-pix_fmt','yuv420p','clip.mp4');
+    '-c:v','libx264','-pix_fmt','yuv420p',...sdColor,'clip.mp4');
   const expectedColors = [0.5,1.5].map(time => [...ff('-ss',String(time),'-i','clip.mp4','-frames:v','1',
     '-vf','scale=1:1','-pix_fmt','rgb24','-f','rawvideo','-')]);
   assert.ok(expectedColors[0][0] > 200 && expectedColors[0][2] < 30 && expectedColors[1][2] > 200 && expectedColors[1][0] < 30,
     'FFmpeg must decode red at 0.50s and blue at 1.50s: ' + JSON.stringify(expectedColors));
   const scenes = [['red',300],['lime',4],['yellow',290],['blue',6]];
   ff(...scenes.flatMap(([color,duration]) => ['-f','lavfi','-i',`color=${color}:s=160x100:r=1:d=${duration}`]),
-    '-filter_complex','[0:v][1:v][2:v][3:v]concat=n=4:v=1:a=0','-c:v','libx264','-g','5','-pix_fmt','yuv420p','long.mp4');
+    '-filter_complex','[0:v][1:v][2:v][3:v]concat=n=4:v=1:a=0','-c:v','libx264','-g','5','-pix_fmt','yuv420p',...sdColor,'long.mp4');
   ff('-f','lavfi','-i','sine=duration=0.25','clip.mp3');
   ff('-f','lavfi','-i','testsrc=size=128x72:rate=2:duration=1','sample.gif');
   const pdf = await readFile(new URL('fixtures/manual.pdf',import.meta.url));
@@ -100,9 +102,14 @@ try {
       return [duration,frameCount,pageCount,batchCount,pageRange(0).start,pageRange(pageCount-1).end];
     });
     const clip = new File([await (await fetch('/long.mp4')).blob()],'long.mp4',{type:'video/mp4'});
-    const seek = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype,'currentTime');
+    const {CanvasSink} = await import('/extension/vendor/mediabunny.min.mjs');
+    const sample = CanvasSink.prototype.canvasesAtTimestamps;
     const times = [];
-    Object.defineProperty(HTMLMediaElement.prototype,'currentTime',{...seek,set(time){ times.push(time); seek.set.call(this,time); }});
+    CanvasSink.prototype.canvasesAtTimestamps = function(timestamps,options) {
+      const requested = [...timestamps];
+      times.push(...requested);
+      return sample.call(this,requested,options);
+    };
     let prepared;
     try {
       prepared = await prepareLocalRemix(clip);
@@ -119,7 +126,7 @@ try {
         } finally { bitmap.close(); }
       }
       const result = {
-        plans,before,firstIsPreview:first.file === prepared.files[0],after:times.length,
+        plans,before,firstIsPreview:first.file === prepared.files[0],after:times.slice().sort((a,b) => a-b),
         middle:[middle.start,middle.end,middle.description],last:[last.start,last.end,last.description],
         firstColor:(await colors(first.file))[0],midColors:(await colors(middle.file)).slice(0,2),lastColor:(await colors(last.file))[2]
       };
@@ -133,7 +140,7 @@ try {
       result.released = await plan.readPage(0).then(()=>'available',err=>err.name);
       return result;
     } finally {
-      Object.defineProperty(HTMLMediaElement.prototype,'currentTime',seek);
+      CanvasSink.prototype.canvasesAtTimestamps = sample;
       prepared?.dispose();
     }
   });
@@ -145,17 +152,49 @@ try {
   }
   assert.deepEqual(long.before,[2.5,7.5,12.5,17.5,22.5,27.5],'Only the first sheet is decoded for preview');
   assert.equal(long.firstIsPreview,true);
-  assert.equal(long.after,18,'Seeking two later pages decodes no intervening pages');
+  assert.deepEqual(long.after,[...long.before,302.5,307.5,312.5,317.5,322.5,327.5,572.5,577.5,582.5,587.5,592.5,597.5],
+    'Only the two requested pages are decoded after the preview');
   assert.deepEqual(long.middle.slice(0,2),[300,330]);
   assert.deepEqual(long.last.slice(0,2),[570,600]);
   assert.match(long.middle[2],/302\.50s、307\.50s/);
   assert.match(long.last[2],/597\.50s/);
   const [red,green,yellow,blue] = [long.firstColor,...long.midColors,long.lastColor];
   assert.ok(red[0]>220 && red[1]<30 && red[2]<30);
-  assert.ok(green[0]<30 && green[1]>220 && green[2]<30,'Four-second green cutaway at five minutes');
-  assert.ok(yellow[0]>220 && yellow[1]>220 && yellow[2]<30);
-  assert.ok(blue[0]<30 && blue[1]<30 && blue[2]>220,'Final scene');
+  assert.ok(green[0]<30 && green[1]>220 && green[2]<30,'Four-second green cutaway at five minutes: ' + JSON.stringify(green));
+  assert.ok(yellow[0]>220 && yellow[1]>220 && yellow[2]<30,'Next yellow scene: ' + JSON.stringify(yellow));
+  assert.ok(blue[0]<30 && blue[1]<30 && blue[2]>220,'Final blue scene: ' + JSON.stringify(blue));
   assert.deepEqual([long.stop,long.closed,long.released],['AbortError','AbortError','AbortError']);
+  const native = await page.evaluate(async () => {
+    const {InputVideoTrack} = await import('/extension/vendor/mediabunny.min.mjs');
+    const canDecode = InputVideoTrack.prototype.canDecode;
+    const seek = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype,'currentTime');
+    const times = [];
+    let prepared;
+    try {
+      InputVideoTrack.prototype.canDecode = async () => false;
+      Object.defineProperty(HTMLMediaElement.prototype,'currentTime',{...seek,set(time){ times.push(time); seek.set.call(this,time); }});
+      const clip = new File([await (await fetch('/clip.mp4')).blob()],'clip.mp4',{type:'video/mp4'});
+      prepared = await remix.prepareLocalRemix(clip);
+      const ctx = new OffscreenCanvas(1,1).getContext('2d');
+      const colors = [];
+      for (const frame of prepared.frames) {
+        const bitmap = await createImageBitmap(frame.blob);
+        try {
+          ctx.drawImage(bitmap,0,0,1,1);
+          colors.push(Array.from(ctx.getImageData(0,0,1,1).data));
+        } finally { bitmap.close(); }
+      }
+      return {times,colors};
+    } finally {
+      InputVideoTrack.prototype.canDecode = canDecode;
+      Object.defineProperty(HTMLMediaElement.prototype,'currentTime',seek);
+      prepared?.dispose();
+    }
+  });
+  assert.deepEqual(native.times.slice(-2),[0.5,1.5],'A browser-playable track without a WebCodecs decoder uses native seeks');
+  assert.equal(native.colors.length,2);
+  assert.ok(native.colors[0][0]>200 && native.colors[0][2]<30 && native.colors[1][2]>200 && native.colors[1][0]<30,
+    'Native fallback must also decode the red and blue frames: ' + JSON.stringify(native.colors));
   console.log('10-minute MP4: 120 samples over 20 pages; verified 4-second middle cutaway and final scene, concurrent previews, cancellation, release and 24-hour time coverage.');
   const document = await page.evaluate(async () => {
     const media = {kind:'document',format:'pdf',url:location.origin + '/manual.pdf'};
