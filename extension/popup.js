@@ -1,3 +1,4 @@
+import './ui-text.js';
 import {ensureInlineButtons} from './inline-sites.js';
 import { scanActiveTab, scanPostLink } from './actions.js';
 import {followFeed} from './feed-watch.js';
@@ -8,6 +9,21 @@ import {publishingEnabled, publishKind} from './publish-kinds.js';
 import {jobStore,inProgress,forgetFinished} from './toolbar-jobs.js';
 import {readSettings, updateSettings, historyLimits, inlineEnabled, setInlineSite, siteKey, storageKey} from './settings.js';
 import {spaced} from './share-links.js';
+
+let language = (await readSettings()).uiLanguage;
+const t = text => globalThis.shizhenText(language, text);
+const english = () => language === 'en';
+const languageButton = document.querySelector('#ui-language');
+function renderLanguage() {
+  document.documentElement.lang = language;
+  for (const node of document.querySelectorAll('[data-ui]')) node.textContent = t(node.dataset.ui);
+  for (const node of document.querySelectorAll('[data-ui-aria]')) node.setAttribute('aria-label', t(node.dataset.uiAria));
+  for (const node of document.querySelectorAll('[data-ui-placeholder]')) node.placeholder = t(node.dataset.uiPlaceholder);
+  languageButton.lang = english() ? 'zh-CN' : 'en';
+  languageButton.textContent = english() ? '中文' : 'English';
+  languageButton.setAttribute('aria-label', english() ? '切换到中文' : 'Switch to English');
+}
+renderLanguage();
 
 const refresh = document.querySelector('#refresh');
 const linkForm = document.querySelector('#link-form');
@@ -50,7 +66,7 @@ async function ensurePageButtons(page) {
   try {
     await ensureInlineButtons(page.tabId,page.documentId);
   } catch {
-    siteStatus.textContent = '此页无法显示快捷按钮，可从下方的资源列表下载。';
+    siteStatus.textContent = t('此页无法显示快捷按钮，可从下方的资源列表下载。');
     siteStatus.hidden = false;
   }
 }
@@ -87,10 +103,10 @@ function paragraph(className, text) {
 }
 
 function details(item) {
-  const parts = [kinds[item.kind]];
+  const parts = [t(kinds[item.kind])];
   const format = String(item.format || '').toUpperCase();
   if (format && format !== 'IMAGE') parts.push(format === 'HLS' ? 'HLS → MP4' : format);
-  const quality = mediaQualityLabel(item);
+  const quality = mediaQualityLabel(item, language);
   if (quality) parts.push(quality);
   return parts.join(' · ');
 }
@@ -98,7 +114,7 @@ function details(item) {
 function remixButton(source, onError) {
   const btn = document.createElement('button');
   btn.type = 'button';
-  btn.textContent = '做同款';
+  btn.textContent = t('做同款');
   btn.className = 'text-action';
   btn.addEventListener('click', async () => {
     btn.disabled = true;
@@ -137,7 +153,7 @@ function itemRow(item, title, index, sourceURL, key) {
     thumb.append(img);
   }
   const info = document.createElement('div');
-  const label = item.label || kinds[item.kind] + ' ' + index;
+  const label = item.label || t(kinds[item.kind]) + ' ' + index;
   const name = paragraph('label', label);
   name.title = label;
   const error = paragraph('row-error', '');
@@ -156,12 +172,12 @@ function itemRow(item, title, index, sourceURL, key) {
     control.addEventListener('click',()=>handler().catch(e=>showError(e.message)));
     return control;
   };
-  const reveal=extra('显示文件',async()=>{await chrome.downloads.show(entry.savedId())});
-  const cancel=extra('取消下载',()=>workerRequest('popup-cancel',{key}));
-  const original=extra('保存原格式',()=>startRows([entry],true,true));
+  const reveal=extra(t('显示文件'),async()=>{await chrome.downloads.show(entry.savedId())});
+  const cancel=extra(t('取消下载'),()=>workerRequest('popup-cancel',{key}));
+  const original=extra(t('保存原格式'),()=>startRows([entry],true,true));
   const meter=document.createElement('progress');
   meter.className='row-progress';meter.max=100;
-  meter.setAttribute('aria-label',label+' 下载进度');
+  meter.setAttribute('aria-label',english() ? 'Download progress: '+label : label+' 下载进度');
   const caption=document.createElement('span');
   caption.className='button-caption';
   button.append(meter,caption);
@@ -181,12 +197,12 @@ function itemRow(item, title, index, sourceURL, key) {
   function render(){
     const working=inProgress(job),saved=entry.savedId()!==null;
     const percent=job?.percent;
-    let text=saved?'重新下载':'下载';
-    if(working)text=job.phase==='queued'?'排队中':job.phase==='saving'?'正在保存':Number.isFinite(percent)?'下载 '+percent+'%':'正在下载';
-    else if(starting)text='正在排队';
-    else if(checking)text='正在检查';
-    else if(job?.permissionOrigin)text='授权并重试';
-    else if(job?.phase==='failed'||job?.phase==='cancelled')text='重试下载';
+    let text=t(saved?'重新下载':'下载');
+    if(working)text=job.phase==='queued'?t('排队中'):job.phase==='saving'?t('正在保存'):Number.isFinite(percent)?t('下载')+' '+percent+'%':t('正在下载');
+    else if(starting)text=t('正在排队');
+    else if(checking)text=t('正在检查');
+    else if(job?.permissionOrigin)text=t('授权并重试');
+    else if(job?.phase==='failed'||job?.phase==='cancelled')text=t('重试下载');
     caption.textContent=text;
     button.setAttribute('aria-label',text+' '+label);
     button.classList.toggle('is-running',working);
@@ -197,10 +213,10 @@ function itemRow(item, title, index, sourceURL, key) {
     else if(Number.isFinite(percent))meter.value=percent;
     else meter.removeAttribute('value');
     reveal.hidden=!saved||working||starting;
-    reveal.setAttribute('aria-label','在文件夹中显示 '+label);
+    reveal.setAttribute('aria-label',english() ? 'Show in folder: '+label : '在文件夹中显示 '+label);
     original.hidden=working||starting||!job?.original||(job.phase==='done'&&job.variant==='original');
     cancel.hidden=!working;
-    error.textContent=feedback||job?.error||(job?.historyError?'文件已保存，最近记录写入失败。':'');
+    error.textContent=t(feedback||job?.error||(job?.historyError?'文件已保存，最近记录写入失败。':''));
     error.hidden=!error.textContent;
   }
   button.addEventListener('click',async()=>{
@@ -230,7 +246,7 @@ async function workerRequest(type,data) {
 function renderBatch() {
   downloadAll.hidden=!currentRows.length;
   downloadAll.disabled=batchPending||!currentRows.some(r=>r.available());
-  downloadAll.textContent=currentRows.length && currentRows.every(r=>r.savedId()!==null) ? '已全部下载':'一键下载';
+  downloadAll.textContent=currentRows.length && currentRows.every(r=>r.savedId()!==null) ? t('已全部下载'):t('一键下载');
 }
 async function startRows(rows,force=false,original=false) {
   if(!rows.length)return;
@@ -238,7 +254,7 @@ async function startRows(rows,force=false,original=false) {
   renderBatch();
   try{
     const result=await workerRequest('popup-download',{items:rows.map(r=>r.item),title:rows[0].title,sourceURL:rows[0].sourceURL,force,original});
-    announcement.textContent=result.count?'已加入后台下载，共 '+result.count+' 项。':'这些资源已保存或正在下载。';
+    announcement.textContent=result.count ? (english() ? 'Queued '+result.count+' for download.' : '已加入后台下载，共 '+result.count+' 项。') : t('这些资源已保存或正在下载。');
     await syncSavedRows();
   }finally{for(const r of rows)r.setStarting(false);renderBatch()}
 }
@@ -246,7 +262,7 @@ downloadAll.addEventListener('click',async()=>{
   if(downloadAll.disabled)return;
   batchPending=true;
   try{await startRows(currentRows.filter(r=>r.available()))}
-  catch(e){message.textContent=e.message;message.hidden=false}
+  catch(e){message.textContent=t(e.message);message.hidden=false}
   finally{batchPending=false;renderBatch()}
 });
 
@@ -264,7 +280,7 @@ async function syncSavedRows() {
   }catch(e){
     if(request!==savedLoad||rows!==currentRows)return;
     for(const r of rows)r.setSaved(null);
-    message.textContent=e.message||'暂时无法读取下载状态。';message.hidden=false;
+    message.textContent=t(e.message||'暂时无法读取下载状态。');message.hidden=false;
   }
   renderBatch();
 }
@@ -313,7 +329,7 @@ function syncFeedWatch() {
         }
       }
     } catch (error) {
-      if (feedWatch === watch) announcement.textContent = error.message || '暂时无法更新本页资源。';
+      if (feedWatch === watch) announcement.textContent = t(error.message || '暂时无法更新本页资源。');
     } finally { busy = false; }
   }
   followFeed(page,update).then(port => {
@@ -322,9 +338,12 @@ function syncFeedWatch() {
   }, () => { if (feedWatch === watch) feedWatch = null; });
 }
 
+let lastScan = null, lastScanError = '';
 async function scan(url = '', {animateSpider = false, feedResult = null} = {}) {
   if (!feedResult) { feedPage = null; syncFeedWatch(); }
   const request = ++latestScan;
+  lastScan = null;
+  lastScanError = '';
   refresh.disabled = true;
   lookup.disabled = Boolean(url);
   media.setAttribute('aria-busy', 'true');
@@ -333,11 +352,12 @@ async function scan(url = '', {animateSpider = false, feedResult = null} = {}) {
   currentRows = [];
   renderBatch();
   message.hidden = false;
-  message.textContent = url ? '正在识别链接…' : '正在扫描页面…';
+  message.textContent = t(url ? '正在识别链接…' : '正在扫描页面…');
   announcement.textContent = '';
   try {
     const result = feedResult || (url ? await scanPostLink(url) : await scanActiveTab());
     if (request !== latestScan) return;
+    lastScan = {url, result};
     if (result.platformPage) {
       await showPlatformPage(result.platformPage, request);
       return;
@@ -347,10 +367,10 @@ async function scan(url = '', {animateSpider = false, feedResult = null} = {}) {
     if (request !== latestScan) return;
     feedPage = result.page?.feedSignature ? result.page : null;
     syncFeedWatch();
-    sourceLabel.textContent = url ? '链接来源' : '当前页面';
+    sourceLabel.textContent = t(url ? '链接来源' : '当前页面');
     const title = result.title || (url ? '文件来源' : '当前页面');
-    pageTitle.textContent = title;
-    pageTitle.title = title;
+    pageTitle.textContent = result.title || t(title);
+    pageTitle.title = pageTitle.textContent;
     source.hidden = false;
     const found = result.items.filter(item => item && Object.hasOwn(kinds, item.kind) && publicURL(item.url));
     if (found.length) {
@@ -359,21 +379,22 @@ async function scan(url = '', {animateSpider = false, feedResult = null} = {}) {
       privateMode=priv;
       currentRows = found.map((item, index) => itemRow(item, title, index + 1, result.sourceURL, keys[index]));
       items.append(...currentRows.map(entry => entry.row));
-      count.textContent = found.length + ' 项';
+      count.textContent = english() ? found.length + (found.length === 1 ? ' item' : ' items') : found.length + ' 项';
       count.hidden = false;
       message.hidden = true;
-      announcement.textContent = '找到 ' + found.length + ' 项可下载资源。';
+      announcement.textContent = english() ? 'Found ' + count.textContent + ' to download.' : '找到 ' + found.length + ' 项可下载资源。';
       await syncSavedRows();
       if (request !== latestScan) return;
     } else {
-      message.textContent = '页面中暂未发现可下载的资源。';
+      message.textContent = t('页面中暂未发现可下载的资源。');
     }
     const emptyHint = url ? '可粘贴公开帖子或文件本身的链接。' : '展开正文或附件，或播放音视频后再扫描。';
-    hint.textContent = result.hint || (found.length ? '' : emptyHint);
+    hint.textContent = t(result.hint || (found.length ? '' : emptyHint));
     hint.hidden = !hint.textContent;
   } catch (reason) {
     if (request !== latestScan) return;
-    message.textContent = reason?.message || (url ? '无法识别该链接。' : '无法扫描当前页面，请在普通网页中重新打开拾帧。');
+    lastScanError = reason?.message || (url ? '无法识别该链接。' : '无法扫描当前页面，请在普通网页中重新打开拾帧。');
+    message.textContent = t(lastScanError);
   } finally {
     if (request === latestScan) {
       media.setAttribute('aria-busy', 'false');
@@ -391,14 +412,20 @@ async function showPlatformPage({name, url}, request) {
   const settings = await readSettings();
   if (request !== latestScan) return;
   openedTab = tab;
-  sourceLabel.textContent = '链接来源';
+  describePlatformPage(name, url, settings);
+}
+function describePlatformPage(name, url, settings) {
+  sourceLabel.textContent = t('链接来源');
   pageTitle.textContent = pageTitle.title = url;
   source.hidden = false;
-  message.textContent = '已在新标签页打开' + spaced(name) + '页面。';
+  message.textContent = english() ? 'Opened the post in a new tab.' : '已在新标签页打开' + spaced(name) + '页面。';
   const how = settings.inlineDisplay === 'hover' ? '把鼠标移到图片或视频上点下载按钮' : '点图片或视频上的下载按钮';
   // Some platforms are off by default, so the wording does not claim the user turned them off.
   hint.textContent = inlineEnabled(settings, url) ? '到那个页面后，' + how + '，或在那里打开拾帧，从「本页资源」下载。' :
     '这个网站没有开启页面按钮。到那个页面后打开拾帧，可从「本页资源」下载，也可打开「在此网站显示按钮」。';
+  if (english()) hint.textContent = inlineEnabled(settings, url)
+    ? 'On that tab, use the download button or open Shizhen and select On this page.'
+    : 'Open Shizhen on that tab to browse the files or enable inline buttons for the site.';
   hint.hidden = openPage.hidden = false;
 }
 openPage.addEventListener('click', async () => {
@@ -407,7 +434,7 @@ openPage.addEventListener('click', async () => {
     await chrome.windows.update(tab.windowId, {focused:true});
   } catch {
     openPage.hidden = true;
-    message.textContent = '那个标签页已关闭，请重新识别链接。';
+    message.textContent = t('那个标签页已关闭，请重新识别链接。');
   }
 });
 
@@ -421,7 +448,7 @@ function renderSite(settings) {
   if (!origin) return;
   siteHost.textContent = new URL(origin).host;
   siteToggle.checked = inlineEnabled(settings, siteURL);
-  siteHint.textContent = '鼠标移到图片或视频上会出现下载按钮。';
+  siteHint.textContent = t('鼠标移到图片或视频上会出现下载按钮。');
   siteHint.hidden = !siteToggle.checked || settings.inlineDisplay !== 'hover';
 }
 async function loadSite() {
@@ -444,7 +471,7 @@ siteToggle.addEventListener('change', async () => {
   } catch (error) {
     if (change !== siteChanges) return;
     renderSite(await readSettings());
-    announcement.textContent = siteHint.textContent = '未能保存这个网站的设置：' + (error.message || '请重试。');
+    announcement.textContent = siteHint.textContent = english() ? 'Could not save this site preference. '+(error.message || 'Please try again.') : '未能保存这个网站的设置：' + (error.message || '请重试。');
     siteHint.classList.add('is-error');
     siteHint.hidden = false;
   } finally {
@@ -479,11 +506,11 @@ function renderOptionsPanel(settings) {
     name.textContent = origin;
     const state = document.createElement('span');
     state.className = 'state';
-    state.textContent = on ? '显示按钮' : '不显示按钮';
+    state.textContent = t(on ? '显示按钮' : '不显示按钮');
     const remove = document.createElement('button');
     remove.type = 'button';
-    remove.textContent = '恢复默认';
-    remove.setAttribute('aria-label', '恢复 ' + origin + ' 的默认设置');
+    remove.textContent = t('恢复默认');
+    remove.setAttribute('aria-label', english() ? 'Restore defaults for '+origin : '恢复 ' + origin + ' 的默认设置');
     remove.addEventListener('click', () => void saveOption(cur => {
       const next = {...cur.inlineSites};
       delete next[origin];
@@ -499,10 +526,10 @@ async function saveOption(change) {
     const next = await updateSettings(change);
     renderOptionsPanel(next);
     if (!siteChanges) renderSite(next);
-    optionsStatus.textContent = '✓ 已保存';
+    optionsStatus.textContent = t('✓ 已保存');
     optionsStatus.hidden = false;
   } catch (error) {
-    optionsStatus.textContent = '保存失败：' + (error.message || '请重试');
+    optionsStatus.textContent = english() ? 'Save failed. '+(error.message || 'Please try again.') : '保存失败：' + (error.message || '请重试');
     optionsStatus.hidden = false;
   }
   clearTimeout(optionsStatusTimer);
@@ -517,7 +544,8 @@ optionsPanel.addEventListener('change', event => {
   else if (input === optionsHistoryLimit) void saveOption({historyLimit: Number(optionsHistoryLimit.value)});
 });
 
-const savedTime = new Intl.DateTimeFormat(undefined, {month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit'});
+const timeFormat = lang => new Intl.DateTimeFormat(lang, {month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit'});
+let savedTime = timeFormat(language);
 
 // 文档 also covers archives and other attachments.
 const kindFilters = {image:['image'], video:['video'], audio:['audio'], document:['document','archive','file']};
@@ -536,7 +564,7 @@ function recentThumb(entry, kind) {
   thumb.setAttribute('aria-hidden', 'true');
   // Images and videos draw their own icon. Other files show their extension.
   const badge = () => {
-    if (!['image','video'].includes(kind)) thumb.textContent = (String(entry.filename || '').match(/\.([a-z\d]{1,5})$/i)?.[1] || kinds[kind]).toUpperCase();
+    if (!['image','video'].includes(kind)) thumb.textContent = (String(entry.filename || '').match(/\.([a-z\d]{1,5})$/i)?.[1] || t(kinds[kind])).toUpperCase();
   };
   // The preview is a small JPEG stored with the record, so the list never asks the source site again.
   if (typeof entry.thumbnail === 'string' && /^data:image\/jpeg;base64,[A-Za-z\d+/]+=*$/.test(entry.thumbnail)) {
@@ -568,7 +596,7 @@ function recentRow(entry) {
   const unavailable = document.createElement('span');
   unavailable.className = 'unavailable';
   // It leads the line, so a long title cut short never hides it.
-  unavailable.textContent = '文件不可用' + (details ? ' · ' : '');
+  unavailable.textContent = t('文件不可用') + (details ? ' · ' : '');
   unavailable.hidden = entry.available;
   meta.append(unavailable, details);
   const info = document.createElement('div');
@@ -581,21 +609,21 @@ function recentRow(entry) {
   show.type = 'button';
   show.dataset.needsFile = '';
   show.hidden = !entry.available;
-  show.textContent = '显示文件';
-  show.setAttribute('aria-label', '在文件夹中显示 ' + entry.filename);
+  show.textContent = t('显示文件');
+  show.setAttribute('aria-label', english() ? 'Show in folder: ' + entry.filename : '在文件夹中显示 ' + entry.filename);
   show.addEventListener('click', async () => {
     try {
       await revealRecent(entry.downloadId);
     } catch (error) {
       recentStatus.hidden = false;
-      recentStatus.textContent = error.message || '无法定位这个文件。';
+      recentStatus.textContent = t(error.message || '无法定位这个文件。');
     }
   });
   actions.append(show);
   if (canRemix(type)) {
     actions.append(remixButton({downloadId:entry.downloadId,filename:entry.filename,title:entry.filename}, message => {
       recentStatus.hidden = false;
-      recentStatus.textContent = message;
+      recentStatus.textContent = t(message);
     }));
   }
   if (publishingEnabled && publishKind(entry.filename)) {
@@ -626,14 +654,14 @@ function recentRow(entry) {
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
     link.className = 'text-action';
-    link.textContent = entry.sourceKind === 'site' ? '打开来源网站' : '回到来源';
+    link.textContent = t(entry.sourceKind === 'site' ? '打开来源网站' : '回到来源');
     actions.append(link);
   }
   const forget = document.createElement('button');
   forget.type = 'button';
   forget.className = 'text-action forget';
-  forget.textContent = '删除记录';
-  forget.setAttribute('aria-label', '删除记录 ' + entry.filename);
+  forget.textContent = t('删除记录');
+  forget.setAttribute('aria-label', english() ? 'Remove entry: ' + entry.filename : '删除记录 ' + entry.filename);
   actions.append(forget);
   row.append(recentThumb(entry, kind), info, actions);
   const record = {row, entry, kind,
@@ -651,7 +679,7 @@ async function forgetRow(record, button) {
     button.disabled = false;
     button.focus();
     recentStatus.hidden = false;
-    recentStatus.textContent = error.message || '删除记录失败，请重试。';
+    recentStatus.textContent = t(error.message || '删除记录失败，请重试。');
     return;
   }
   const index = recentRows.indexOf(record);
@@ -662,7 +690,7 @@ async function forgetRow(record, button) {
   const next = visible.find(r => recentRows.indexOf(r) >= index) || visible.at(-1);
   renderRecent();
   (next?.row.querySelector('.forget') || (recentRows.length ? recentSearch : recentView)).focus();
-  announcement.textContent = '已删除「' + record.entry.filename + '」的记录，文件仍保留。';
+  announcement.textContent = english() ? 'Removed the entry for '+record.entry.filename+'. The file is still on disk.' : '已删除「' + record.entry.filename + '」的记录，文件仍保留。';
 }
 
 // Search and type chips only hide rows, so each change keeps the rows and their thumbnails.
@@ -680,10 +708,10 @@ function renderRecent() {
   clearButton.hidden = !total || !clearPrompt.hidden;
   recentTools.hidden = !total;
   recentCount.hidden = recentPrivate;
-  recentCount.textContent = (shown < total ? '找到 ' + shown + ' 条，' : '') + '共 ' + total + ' 条，最多保留 ' + recentLimit + ' 条';
+  recentCount.textContent = english() ? (shown < total ? shown + ' of ' : '') + total + (total === 1 ? ' save' : ' saves') + ' (limit ' + recentLimit + ')' : (shown < total ? '找到 ' + shown + ' 条，' : '') + '共 ' + total + ' 条，最多保留 ' + recentLimit + ' 条';
   recentStatus.hidden = shown > 0;
-  recentStatus.textContent = total ? (shown ? '' : '没有符合条件的记录。') :
-    recentPrivate ? '无痕窗口的下载仅在本次保存后提供定位。' : '还没有保存记录。下载完成后，文件会出现在这里。';
+  recentStatus.textContent = t(total ? (shown ? '' : '没有符合条件的记录。') :
+    recentPrivate ? '无痕窗口的下载仅在本次保存后提供定位。' : '还没有保存记录。下载完成后，文件会出现在这里。');
 }
 
 function updateAvailability(downloadId, available) {
@@ -705,6 +733,7 @@ chrome.storage.local.onChanged.addListener(changes => {
   if (Object.hasOwn(changes, recordStore)) void syncSavedRows();
   if (Object.hasOwn(changes, storageKey)) {
     void readSettings().then(settings => {
+      void changeLanguage(settings);
       if (!siteChanges) renderSite(settings);
       if (!optionsPanel.hidden) renderOptionsPanel(settings);
       if (!recentPanel.hidden && recentLimit && settings.historyLimit !== recentLimit) loadRecent();
@@ -719,7 +748,7 @@ async function loadRecent() {
   recentRows = [];
   clearButton.hidden = clearPrompt.hidden = recentTools.hidden = recentCount.hidden = true;
   recentStatus.hidden = false;
-  recentStatus.textContent = '正在读取保存记录…';
+  recentStatus.textContent = t('正在读取保存记录…');
   try {
     const [entries, settings] = await Promise.all([listRecent(), readSettings()]);
     const emptyPrivate = !entries.length && await privateWindow();
@@ -730,7 +759,7 @@ async function loadRecent() {
     recentItems.replaceChildren(...recentRows.map(record => record.row));
     renderRecent();
   } catch (error) {
-    if (recentLoad === request) recentStatus.textContent = error.message || '读取保存记录失败。';
+    if (recentLoad === request) recentStatus.textContent = t(error.message || '读取保存记录失败。');
   }
 }
 recentSearch.addEventListener('input', event => { if (!event.isComposing) renderRecent(); });
@@ -747,7 +776,7 @@ function chooseView(recent) {
   lastRecent = recent;
   optionsPanel.hidden = true;
   openOptions.setAttribute('aria-pressed', 'false');
-  openOptions.textContent = '设置';
+  openOptions.textContent = t('设置');
   currentPanel.hidden = refresh.hidden = recent;
   recentPanel.hidden = !recent;
   currentView.setAttribute('aria-pressed', String(!recent));
@@ -765,7 +794,7 @@ function toggleOptions(show = optionsPanel.hidden) {
   optionsPanel.hidden = false;
   syncFeedWatch();
   openOptions.setAttribute('aria-pressed', 'true');
-  openOptions.textContent = '← 返回';
+  openOptions.textContent = t('← 返回');
   currentView.setAttribute('aria-pressed', 'false');
   recentView.setAttribute('aria-pressed', 'false');
   void readSettings().then(renderOptionsPanel);
@@ -801,7 +830,7 @@ confirmClear.addEventListener('click', async () => {
     await loadRecent();
     recentView.focus();
   } catch (error) {
-    recentStatus.textContent = error.message || '清空记录失败，请重试。';
+    recentStatus.textContent = t(error.message || '清空记录失败，请重试。');
     recentStatus.hidden = false;
   } finally {
     confirmClear.disabled = cancelClear.disabled = false;
@@ -818,6 +847,38 @@ linkForm.addEventListener('submit', event => {
     return;
   }
   scan(text);
+});
+async function changeLanguage(settings) {
+  if (language === settings.uiLanguage) return;
+  language = settings.uiLanguage;
+  savedTime = timeFormat(language);
+  renderLanguage();
+  renderSite(settings);
+  if (!optionsPanel.hidden) {
+    openOptions.textContent = t('← 返回');
+    renderOptionsPanel(settings);
+  }
+  const scanToRender = lastScan;
+  if (scanToRender?.result.platformPage) {
+    const {name, url} = scanToRender.result.platformPage;
+    describePlatformPage(name, url, settings);
+  } else if (scanToRender) {
+    await scan(scanToRender.url, {feedResult:scanToRender.result});
+  } else if (lastScanError) {
+    message.textContent = t(lastScanError);
+  }
+  if (!recentPanel.hidden) await loadRecent();
+}
+languageButton.addEventListener('click', async () => {
+  languageButton.disabled = true;
+  try {
+    await changeLanguage(await updateSettings({uiLanguage:english() ? 'zh-CN' : 'en'}));
+  } catch (error) {
+    message.textContent = error.message;
+    message.hidden = false;
+  } finally {
+    languageButton.disabled = false;
+  }
 });
 if (location.hash === '#recent') chooseView(true);
 scan();

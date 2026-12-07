@@ -9,7 +9,7 @@
   ];
   const historyLimits = [40, 100, 200, 500];
   const defaults = Object.freeze({
-    inlineDisplay:'hover', inlineScope:'builtin', inlineSites:Object.freeze({}),
+    uiLanguage:'zh-CN', inlineDisplay:'hover', inlineScope:'builtin', inlineSites:Object.freeze({}),
     imageFormat:'original', fileSubfolder:false, fileDate:false, historyLimit:200,
     spiderEffect:true
   });
@@ -31,6 +31,7 @@
       }
     }
     return {
+      uiLanguage:value.uiLanguage === 'en' ? 'en' : 'zh-CN',
       inlineDisplay:value.inlineDisplay === 'always' ? 'always' : 'hover',
       inlineScope:value.inlineScope === 'all' ? 'all' : 'builtin',
       inlineSites:sites,

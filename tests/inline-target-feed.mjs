@@ -122,6 +122,7 @@ try {
     window.stopDrawing = () => clearInterval(draw);
   });
   await page.addScriptTag({path:fileURLToPath(new URL('../extension/site-rules.js',import.meta.url))});
+  await page.addScriptTag({path:fileURLToPath(new URL('../extension/ui-text.js',import.meta.url))});
   await page.addScriptTag({path:fileURLToPath(new URL('../extension/inline.js',import.meta.url))});
   const button = page.getByRole('button',{name:'下载这个视频',exact:true});
   assert.equal(await button.count(),0);
