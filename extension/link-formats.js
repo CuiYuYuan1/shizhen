@@ -1,11 +1,23 @@
 // Shared by ES modules and isolated-world content scripts, which Chrome loads as classic scripts.
 (() => {
+  // The store package declares these exclusions in its manifest. Apply them to pasted URLs and downloads too.
+  const exclusions = globalThis.chrome?.runtime?.getManifest?.()?.content_scripts?.[0]?.exclude_matches || [];
+  const excludedHosts = exclusions.map(pattern => pattern.match(/^\*:\/\/\*\.([a-z0-9.-]+)\/\*$/)?.[1]).filter(Boolean);
+  function storeExcluded(value) {
+    if (!excludedHosts.length || !value) return false;
+    let host;
+    try { host = new URL(value).hostname.toLowerCase().replace(/\.$/, ''); } catch { return false; }
+    return excludedHosts.some(base => host === base || host.endsWith('.' + base)) ||
+      /(^|\.)(?:51cg\d*|chigua\w*|cg\d+|heiliao\w*|zztt\d*|hlbdy\w*)\.[a-z]{2,10}$/i.test(host);
+  }
+
   function mediaURL(value) {
     if (typeof value !== 'string' || !value || value.length > 16384) throw new Error('媒体地址无效。');
     const url = new URL(value);
     if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) {
       throw new Error('仅支持网页提供的 HTTP 或 HTTPS 媒体。');
     }
+    if (storeExcluded(url)) throw new Error('商店版不支持从这个站点或其媒体服务保存资源。');
     return url;
   }
 
@@ -244,5 +256,5 @@
     return ['image','video','audio'].includes(item?.kind) ||
       (item?.kind === 'document' && ['pdf','doc','docx','xls','xlsx'].includes(item.format));
   }
-  globalThis.shizhenLinks = Object.freeze({mediaURL,resourceFromLink,resourceSuffixes,fileFormats,kindLabels,dispositionFilename,canRemix,safeFileExtension,webpageType,pixelDimension,mediaQualityLabel,preferredImage});
+  globalThis.shizhenLinks = Object.freeze({storeExcluded,mediaURL,resourceFromLink,resourceSuffixes,fileFormats,kindLabels,dispositionFilename,canRemix,safeFileExtension,webpageType,pixelDimension,mediaQualityLabel,preferredImage});
 })();

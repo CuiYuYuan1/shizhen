@@ -1,4 +1,5 @@
 (() => {
+  if (globalThis.shizhenLinks?.storeExcluded?.(location.href)) return;
   const runtime = chrome.runtime;
   const sites = globalThis.shizhenSites;
   if (!runtime.id || !sites || globalThis.shizhenInlineInstalled === runtime) return;

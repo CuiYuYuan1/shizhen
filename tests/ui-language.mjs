@@ -37,7 +37,8 @@ try {
     ignoreDefaultArgs:['--disable-extensions'], args:['--enable-unsafe-extension-debugging']
   });
   const cdp = await context.browser().newBrowserCDPSession();
-  const {id} = await cdp.send('Extensions.loadUnpacked', {path:fileURLToPath(new URL('../extension/', import.meta.url))});
+  const extensionPath = process.env.SHIZHEN_EXTENSION_DIR || fileURLToPath(new URL('../extension/', import.meta.url));
+  const {id} = await cdp.send('Extensions.loadUnpacked', {path:extensionPath});
   const base = 'http://127.0.0.1:' + server.address().port;
   const source = context.pages()[0];
   await source.goto(base);
@@ -50,10 +51,12 @@ try {
   await popup.getByRole('button', {name:'本页资源',exact:true}).waitFor();
   await popup.locator('#ui-language').click();
   await popup.getByRole('button', {name:'On this page',exact:true}).waitFor();
-  await popup.evaluate(async () => {
-    const {updateSettings} = await import('./settings.js');
-    await updateSettings({inlineScope:'all', inlineDisplay:'always'});
-  });
+  await popup.getByRole('button', {name:'Settings',exact:true}).click();
+  const siteGroup = popup.getByRole('group', {name:'Where to show buttons',exact:true});
+  assert.equal(await siteGroup.getByRole('radio', {name:/Supported sites only.*Tieba/}).isChecked(), true);
+  await siteGroup.getByRole('radio', {name:'All sites',exact:true}).check();
+  await popup.getByRole('radio', {name:'Always show',exact:true}).check();
+  await popup.getByRole('button', {name:'← Back',exact:true}).click();
   await source.getByRole('button', {name:'Download this document',exact:true}).waitFor();
   await popup.locator('.link-lookup summary').click();
   const input = popup.getByLabel('Post URL, share text, or direct file link', {exact:true});
@@ -84,6 +87,10 @@ try {
   await popup.getByRole('button', {name:'最近保存',exact:true}).click();
   await popup.getByRole('button', {name:'在文件夹中显示 ' + filename,exact:true}).waitFor();
   await source.getByRole('button', {name:'下载这个文档',exact:true}).waitFor();
+  await popup.getByRole('button', {name:'设置',exact:true}).click();
+  const chineseSiteGroup = popup.getByRole('group', {name:'在哪些网站显示',exact:true});
+  assert.equal(await chineseSiteGroup.getByRole('radio', {name:'所有网站',exact:true}).isChecked(), true);
+  await chineseSiteGroup.getByRole('radio', {name:'只在支持的网站（抖音、小红书、B 站、X、知乎、贴吧等）',exact:true}).waitFor();
   await until(async () => (await popup.locator('html').getAttribute('lang'))==='zh-CN', 'Chinese restored');
   console.log('English and Chinese PDF lookup, failed download, retry, exact saved bytes, history, persisted preference and live inline labels passed.');
 } finally {

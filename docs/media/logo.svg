@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-labelledby="logo-title">
+  <title id="logo-title">拾帧 · Shizhen</title>
+  <rect x="2" y="2" width="252" height="252" rx="58" fill="#174C43"/>
+  <g fill="none" stroke="#F5F3DF" stroke-width="17" stroke-linejoin="round">
+    <path d="M58 132V63h78"/>
+    <path d="M198 124v69h-78"/>
+  </g>
+  <circle cx="128" cy="128" r="25" fill="#F4B86C"/>
+</svg>

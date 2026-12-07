@@ -1,4 +1,4 @@
-import {mediaURL, permissionPattern} from './shared.js';
+import {storeExcluded, mediaURL, permissionPattern} from './shared.js';
 
 const inlineSiteID = origin => 'inline-' + encodeURIComponent(origin);
 
@@ -31,7 +31,7 @@ export async function ensureInlineButtons(tabId, documentId) {
 
 export async function restoreOpenPageButtons() {
   const tabs = await chrome.tabs.query({url:['http://*/*','https://*/*'],discarded:false});
-  const results = await Promise.allSettled(tabs.map(tab=>ensureInlineButtons(tab.id)));
+  const results = await Promise.allSettled(tabs.filter(tab => !storeExcluded(tab.url)).map(tab=>ensureInlineButtons(tab.id)));
   for (const result of results) {
     if (result.status !== 'rejected') continue;
     // Tabs may close, navigate, or withhold access while Chrome is applying an extension update.

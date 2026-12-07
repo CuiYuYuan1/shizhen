@@ -58,14 +58,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          archive="shizhen-${TAG#v}.zip"
+          archive="shizhen-store-${TAG#v}.zip"
           cd "$RUNNER_TEMP"
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$archive"
           source_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
           gh attestation verify "$archive" --repo "$GITHUB_REPOSITORY" \
             --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
             --source-ref "refs/tags/$TAG" --source-digest "$source_sha" --deny-self-hosted-runners
-          unzip -p "$archive" manifest.json | jq -e --arg version "${TAG#v}" '.version == $version and .manifest_version == 3'
+          unzip -p "$archive" manifest.json | jq -e --arg version "${TAG#v}" '.version == $version and .version_name == ($version + " (Chrome Web Store)") and .manifest_version == 3 and (.content_scripts[0].exclude_matches | index("*://*.googlevideo.com/*") != null)'
           echo "Verified $archive ($source_sha)" >> "$GITHUB_STEP_SUMMARY"
       - name: Authenticate using Google Workload Identity Federation
         if: inputs.submit
@@ -85,4 +85,4 @@ jobs:
           CWS_ACCESS_TOKEN: ${{ steps.google.outputs.access_token }}
           CWS_PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }}
           CWS_ITEM_ID: ${{ vars.CWS_ITEM_ID }}
-        run: python3 scripts/chrome-store.py "$RUNNER_TEMP/shizhen-${TAG#v}.zip" "${TAG#v}"
+        run: python3 scripts/chrome-store.py "$RUNNER_TEMP/shizhen-store-${TAG#v}.zip" "${TAG#v}"

@@ -20,7 +20,7 @@
 
 ## 谁会收到分析素材
 
-**网页版**通过 OpenAI 官方网页登录并授权拾帧使用 ChatGPT 套餐。本机连接器仅在登录期间临时监听 `127.0.0.1` 接收授权回调，将验证后的登录凭据存放在当前系统用户的应用数据目录：macOS 为 `~/Library/Application Support/拾帧/ChatGPT/`，Windows 为 `%LOCALAPPDATA%\Shizhen\ChatGPT\`。模型请求使用 OpenAI 官方 Responses API，结果直接回到拾帧。此授权不提供 ChatGPT 历史对话。可以在工作台退出或前往 [ChatGPT 的使用量设置](https://chatgpt.com/settings/usage) 撤销访问。
+**网页版**通过 OpenAI 官方网页登录并授权拾帧使用 ChatGPT 套餐。本机连接器仅在登录期间临时监听 `127.0.0.1` 接收授权回调，将验证后的登录凭据存放在当前系统用户的应用数据目录：macOS 为 `~/Library/Application Support/拾帧/ChatGPT/`，Windows 为 `%LOCALAPPDATA%\Shizhen\ChatGPT\`。模型请求使用 OpenAI 官方 Responses API，结果直接回到拾帧。连接器在该目录保存账号标识、OpenAI 在授权时返回的邮箱（如有）和用于延续会话的授权令牌；能读取这些文件的本机程序可能接触到令牌。此授权不提供 ChatGPT 历史对话。可以在工作台退出或前往 [ChatGPT 的使用量设置](https://chatgpt.com/settings/usage) 撤销访问。
 
 **API** 使用当前供应商标签中填写的 Key 查询模型和处理请求。ChatGPT 的固定地址为 `https://api.openai.com/v1`，火山的固定地址为 `https://ark.cn-beijing.volces.com/api/v3`，DeepSeek 的固定地址为 `https://api.deepseek.com`。各家的 Key、所选模型和结果分别管理。已验证的 Key 和模型只保留在本次 Chrome 会话的可信扩展上下文中，可以点击「清除 Key」移除。
 
@@ -30,7 +30,8 @@
 
 - **activeTab、scripting** 用于在你打开工具栏时识别当前页面的资源，并在已打开的页面按需补充快捷按钮。
 - **downloads** 用于保存文件、确认下载完成和在系统文件夹中定位文件。
-- **storage** 用于保存最近记录、版本检查缓存和当前会话的下载任务。
+- **storage** 用于保存设置、最近记录和提示词记录，并在本次浏览器会话中保存下载任务及经过验证的 API Key。
+- **unlimitedStorage** 用于将大文件下载和媒体转换的中间数据写到扩展自己的本机私有文件系统（OPFS）。任务结束时清理临时文件；这个权限不提供读取任意本地目录的能力。
 - **nativeMessaging** 让指定 ID 的拾帧扩展通过本机连接器登录 ChatGPT，或为「做同款」读取在「最近保存」中选中的文件。
 - **offscreen** 用于在页面继续播放和滚动时，在后台处理媒体文件。
 - **网站访问** 用于读取帖子或资源。扩展对 `ark.cn-beijing.volces.com` 的访问用于火山模型查询及生成。内容脚本和网站权限覆盖 HTTP、HTTPS 网页，用于自动显示快捷按钮。扩展安装或更新时，会查找 Chrome 已允许访问的打开网页并重新接入按钮；这个过程在本机完成。选择「在所有网站上」时，网站访问授权也可覆盖其他域名上的文件。点击下载后会读取所选资源；若 Chrome 限制了该来源，可按提示单独授权。

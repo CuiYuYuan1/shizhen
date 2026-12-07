@@ -1,6 +1,6 @@
 import {scanPage, getXMedia} from './detect.js';
 import {blueskyMedia} from './bluesky.js';
-import {mediaURL, normalizedItem, resourceFromLink, resourceSuffixes} from './shared.js';
+import {storeExcluded, mediaURL, normalizedItem, resourceFromLink, resourceSuffixes} from './shared.js';
 import {assetKey, findExisting, sourceReference} from './history.js';
 import {probeResourceLink} from './network.js';
 import {normalizeBaiduVideoURL,scanHaokanMedia} from './baidu-media.js';
@@ -48,8 +48,12 @@ async function xMedia(url, postId, title) {
 export async function scanPostLink(value) {
   const link = findLink(value);
   if (!link) throw new Error('没有找到链接。请粘贴帖子链接、分享口令或文件直链。');
+  if (storeExcluded(link)) throw new Error('商店版不支持这个分享站点。');
   const shared = platformPage(link) || await resolveShortLink(link);
-  if (shared) return {platformPage:shared};
+  if (shared) {
+    if (storeExcluded(shared.url)) throw new Error('商店版不支持这个分享站点。');
+    return {platformPage:shared};
+  }
   let url;
   try { url = mediaURL(link); } catch { throw new Error('请输入完整的帖子链接或资源直链。'); }
   const match = xHost(url) && url.pathname.match(/^\/(?:[a-z0-9_]+|i\/web)\/status(?:es)?\/(\d{1,22})(?:\/(?:photo|video)\/[1-9]\d*)?\/?$/i);
@@ -75,6 +79,7 @@ export async function scanActiveTab(previousFeed) {
   const [tab] = await chrome.tabs.query({active:true, currentWindow:true});
   if (previousFeed && previousFeed.tabId !== tab?.id) return {inactive:true};
   if (!tab?.id) throw new Error('找不到当前标签页。');
+  if (storeExcluded(tab.url)) throw new Error('商店版不在这个站点读取或保存资源。');
   let injection;
   try {
     const inspect = target => chrome.scripting.executeScript({target,func:scanPage,args:[resourceSuffixes]});
@@ -91,6 +96,7 @@ export async function scanActiveTab(previousFeed) {
   }
   const result = injection?.result;
   if (!result || !Array.isArray(result.items)) throw new Error('页面尚未加载完成，请重新扫描。');
+  if (storeExcluded(result.pageUrl)) throw new Error('商店版不在这个站点读取或保存资源。');
   const page = {url:result.pageUrl, tabId:tab.id, documentId:injection.documentId};
   if (result.isFeed) {
     // Compare the visible post and its local media before doing any remote post lookup.
@@ -136,15 +142,16 @@ export async function scanActiveTab(previousFeed) {
       const post = await blueskyMedia(url.href);
       if (post) return {...clean({...post,sourceURL:url.href},result.resources), page};
     }
-    if (result.frameURLs?.length && !result.items.some(item => item.kind === 'video')) {
+    const frameURLs = result.frameURLs?.filter(url => !storeExcluded(url));
+    if (frameURLs?.length && !result.items.some(item => item.kind === 'video')) {
       let frames = [];
       try {
         frames = await chrome.scripting.executeScript({
-          target:{tabId:tab.id,allFrames:true}, func:scanPage, args:[resourceSuffixes,result.frameURLs]
+          target:{tabId:tab.id,allFrames:true}, func:scanPage, args:[resourceSuffixes,frameURLs]
         });
       } catch { /* An embedded frame may have navigated or its origin may be restricted. */ }
       if (frames.some(frame => frame.frameId === 0 && frame.documentId === page.documentId)) {
-        const videos = frames.filter(frame => frame.frameId !== 0 && result.frameURLs.includes(frame.result?.pageUrl))
+        const videos = frames.filter(frame => frame.frameId !== 0 && frameURLs.includes(frame.result?.pageUrl))
           .flatMap(frame => frame.result.items.filter(item => item.kind === 'video'));
         if (videos.length) return {...clean({...result, items:[...videos,...result.items],hint:''}),page};
       }
