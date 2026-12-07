@@ -28,7 +28,7 @@ try {
     };
     window.chrome.storage={local:{get:async()=>({shizhenSettings:{inlineScope:'all',inlineDisplay:'always'}})},onChanged:{addListener(){}}};
   });
-  for (const file of ['link-formats.js','site-rules.js','inline-target.js','inline.js']) {
+  for (const file of ['link-formats.js','site-rules.js','ui-text.js','inline-target.js','inline.js']) {
     await page.addScriptTag({path:fileURLToPath(new URL('../extension/' + file,import.meta.url))});
   }
   const action = (row,name) => page.locator(row).getByRole('button',{name,exact:true});

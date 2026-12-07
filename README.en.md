@@ -12,9 +12,9 @@
 
 1. Use Chrome 122 or later. Under **Assets** on the release page, download the ZIP named `shizhen-<version>.zip` and extract it into a folder you intend to keep.
 2. Open `chrome://extensions`, enable **Developer mode**, select **Load unpacked**, and choose the folder containing `manifest.json`. If you cloned the repository, select `extension/`.
-3. Hover over an image or video on a supported page and click **↓ 下载** (Download). Alternatively, open Shizhen from Chrome’s toolbar. Saved files appear under **拾帧/** in your Chrome downloads folder.
+3. Open Shizhen from Chrome’s toolbar and click **English** at the top. Hover over an image or video on a supported page and click **Download**, or select a file under **On this page**. Saved files appear under **拾帧/** in your Chrome downloads folder.
 
-For a first download, paste the address below into **粘贴链接或分享口令** (Paste link or share text) in the toolbar panel. Download the sample, open **最近保存** (Recent saves), then click **显示文件** (Show in folder). On macOS, select the file and press Space to preview it.
+For a first download, open **Paste a link or share text**, paste the address below and click **Find**. Download the sample, open **Recent saves** and click **Show file**. On macOS, select the file and press Space to preview it.
 
 ```text
 https://raw.githubusercontent.com/CuiYuYuan1/shizhen/main/tests/fixtures/manual.pdf
@@ -26,19 +26,19 @@ https://raw.githubusercontent.com/CuiYuYuan1/shizhen/main/tests/fixtures/manual.
 | --- | --- |
 | Images and galleries | Shizhen prefers the original or the largest identifiable copy of the same composition. On supported feeds, buttons also appear on newly loaded posts as you scroll. |
 | Video | Save complete video files from supported sources. For supported Bilibili posts, Shizhen can combine separate video and audio tracks into one MP4. Results depend on the formats the site exposes and the codecs available in Chrome. |
-| Audio and documents | Save audio, PDFs, Word documents, spreadsheets and other supported attachments. **本页资源 → 一键下载** (Page resources → Download all) skips items already saved. |
+| Audio and documents | Save audio, PDFs, Word documents, spreadsheets and other supported attachments. **On this page → Download all** skips items already saved. |
 
-Supported sources include X, Bluesky, Reddit, Douyin, Xiaohongshu, Zhihu and Tieba. Support varies by media type and page. For other sites, open the toolbar panel and turn on **在此网站显示按钮** (Show buttons on this site). Chrome’s site-access controls take precedence. [Site-by-site guide in Chinese](docs/guide.zh-CN.md)
+Supported sources include X, Bluesky, Reddit, Douyin, Xiaohongshu, Zhihu and Tieba. Support varies by media type and page. For other sites, open the toolbar panel and turn on **Show buttons on this site**. Chrome’s site-access controls take precedence. [Site-by-site guide in Chinese](docs/guide.zh-CN.md)
 
 ## Optional AI analysis
 
-Choose **做同款** (Generate a creative prompt) beside a resource to preview the image or timestamped video frames. Pick a provider, then start the analysis. The workspace returns a prompt you can copy. The current GitHub release has a Chinese interface; the labels above match the controls you will see. [Image and video examples](docs/examples/README.md)
+Choose **Recreate** beside a resource to preview the image or timestamped video frames. The workbench opens in Chinese. Pick a provider, then start the analysis to get a prompt you can copy. [Image and video examples](docs/examples/README.md)
 
 Downloads work without an AI account. Starting an analysis sends the selected material to the provider you choose. The extension can use an API key for OpenAI, Volcengine Ark or DeepSeek; available models and input types depend on the provider and account. ChatGPT account sign-in and reopening the original on disk from Recent Saves use the optional native connector. [Privacy and permissions](PRIVACY.md)
 
 ## Native connector on macOS and Windows
 
-Install Node.js 24 or later and put the project source in a folder you intend to keep. From that folder, run the following command, substituting the actual location of the unpacked extension. Quote the path if it contains spaces.
+Install Node.js 24 or later. Download the matching `shizhen-connectors-<version>.zip` from the release and extract it into a folder you intend to keep. From that folder, run the following command, substituting the actual location of the unpacked extension. Quote the path if it contains spaces.
 
 ```sh
 node scripts/install-native.mjs --extension-dir "/path/to/unpacked/extension"

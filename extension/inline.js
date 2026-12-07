@@ -59,29 +59,52 @@
     [role=status]:empty { display: none; }
   `);
 
+  let language = 'zh-CN';
+  const t = text => globalThis.shizhenText(language, text);
   const pinnedLabels = ['保存中…','正在取消…','重试下载','授权并重试','在下载页授权'];
   function describe(record) {
-    const label = record.button.ariaLabel;
+    const label = record.stateLabel;
     record.button.ariaDescription = label === record.actionLabel && record.quality || null;
-    record.button.title = label === '显示文件' ? '在文件夹中显示已保存的文件' :
-      record.detail.textContent || (record.button.ariaDescription ? '' : label);
+    record.button.title = label === '显示文件' ? t('在文件夹中显示已保存的文件') :
+      record.detail.textContent || (record.button.ariaDescription ? '' : t(label));
+  }
+  function paintLabels(record) {
+    const label = record.stateLabel;
+    record.label.textContent = t(label === record.actionLabel ? '下载' : label);
+    record.button.setAttribute('aria-label', t(label));
+    const saving = label === '保存中…';
+    record.again.textContent = t(saving ? '取消' : '重新下载');
+    record.again.title = t(saving ? '取消保存' : '重新下载');
+    if (label === '授权并重试' && record.permissionOrigin) {
+      const host = new URL(record.permissionOrigin).host;
+      record.detail.textContent = language === 'en' ? 'Allow Shizhen to read files from ' + host + '.' :
+        '点击允许拾帧读取 ' + host + ' 上的文件。';
+    } else {
+      record.detail.textContent = t(record.stateDetail || '');
+    }
+    record.remixText.textContent = t('做同款');
+    record.remix.setAttribute('aria-label', t('做同款'));
+    record.remix.title = t('做同款：分析这份素材，生成创作提示词');
+    record.host.lang = language;
+  }
+  function feedback(record, text) {
+    record.stateDetail = text;
+    record.detail.textContent = t(text);
   }
   function state(record, label, detail = '') {
     const saving = label === '保存中…';
-    record.label.textContent = label === record.actionLabel ? '下载' : label;
+    record.stateLabel = label;
+    record.stateDetail = detail;
+    paintLabels(record);
     // At rest an overlay shows only icons. Progress, results and errors keep their words.
     record.button.toggleAttribute('data-icon', label === record.actionLabel && !record.host.hasAttribute('data-adjacent'));
     record.pinned = pinnedLabels.includes(label);
     if (['显示文件','已保存'].includes(label)) record.pinUntil = Date.now() + 4000;
     else if (label === record.actionLabel) record.pinUntil = 0;
-    record.button.setAttribute('aria-label', label);
     record.button.setAttribute('aria-disabled', String(saving || label === '正在取消…' || label === '已保存'));
     // While a file is saving, the second button stops it instead of saving another copy.
     record.again.hidden = !saving && !['显示文件','已保存'].includes(label);
-    record.again.textContent = saving ? '取消' : '重新下载';
-    record.again.title = saving ? '取消保存' : '重新下载';
     record.path.setAttribute('d', label === '显示文件' ? 'M3 6h6l2 3h10v11H3z' : 'M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4');
-    record.detail.textContent = detail;
     describe(record);
     reveal(record);
   }
@@ -213,14 +236,14 @@
       state(record,record.actionLabel,'已打开这张图片的下载页。');
     } else if (result?.ok) {
       record.revealToken = result.revealToken || null;
-      const feedback = result.historyError ? '已保存，可在 Chrome 下载记录中查看。' :
+      const notice = result.historyError ? '已保存，可在 Chrome 下载记录中查看。' :
         (result.existing ? '已经保存过这个文件。' : '已保存');
-      state(record, record.revealToken ? '显示文件' : '已保存', feedback);
-      record.timer = setTimeout(() => { record.detail.textContent = ''; }, result.historyError ? 5000 : 2400);
+      state(record, record.revealToken ? '显示文件' : '已保存', notice);
+      record.timer = setTimeout(() => { feedback(record, ''); }, result.historyError ? 5000 : 2400);
     } else if (result?.permissionOrigin && /^https?:\/\//i.test(record.target.src) &&
         new URL(record.target.src).origin === result.permissionOrigin) {
       record.permissionOrigin = result.permissionOrigin;
-      state(record, '授权并重试', '点击允许拾帧读取 ' + new URL(record.target.src).host + ' 上的文件。');
+      state(record, '授权并重试');
     } else if (result?.permissionOrigin && record.target.kind === 'image' && Number.isInteger(record.target.noteImageIndex)) {
       record.openDownloadPage = true;
       state(record,'在下载页授权','原图来自另一个站点，点击打开这张图片的下载页。');
@@ -272,13 +295,10 @@
     controls.className = 'controls';
     const again = document.createElement('button');
     again.type = 'button';
-    again.textContent = '重新下载';
-    again.title = '重新下载';
+
     const remix = document.createElement('button');
     remix.type = 'button';
     remix.className = 'remix';
-    remix.setAttribute('aria-label','做同款');
-    remix.title = '做同款：分析这份素材，生成创作提示词';
     const sparkle = document.createElementNS(icon.namespaceURI,'svg');
     sparkle.setAttribute('viewBox','0 0 24 24');
     sparkle.setAttribute('aria-hidden','true');
@@ -288,13 +308,12 @@
     sparkle.append(star);
     const remixText = document.createElement('span');
     remixText.className = 'text';
-    remixText.textContent = '做同款';
     remix.append(sparkle,remixText);
     button.append(icon,label);
     controls.append(button,again,remix);
     root.append(controls,detail);
     const actionLabel = actionLabels[kind];
-    const record = {media, visual, host, button, again, remix, path, label, detail, actionLabel};
+    const record = {media, visual, host, button, again, remix, remixText, path, label, detail, actionLabel};
     overlays.set(media, record);
     reset(record);
 
@@ -315,12 +334,12 @@
           const result = await chrome.runtime.sendMessage({type:'inline-remix', requestId:requestId(), target});
           if (!result?.ok) throw new Error(result?.error || '未能打开做同款。');
         } catch (error) {
-          record.detail.textContent = actionError(error);
+          feedback(record, actionError(error));
         } finally { remix.disabled = false; }
         return;
       }
       if (record.job) {
-        if (clicked === again && record.button.getAttribute('aria-label') === '保存中…') await cancelSave(record);
+        if (clicked === again && record.stateLabel === '保存中…') await cancelSave(record);
         return;
       }
       let id;
@@ -337,7 +356,7 @@
           const token = record.revealToken;
           const result = await chrome.runtime.sendMessage({type:'inline-reveal', revealToken:token});
           if (record.revealToken === token) {
-            record.detail.textContent = result?.ok ? '' : (result?.error || '无法定位文件，可点「重新下载」。');
+            feedback(record, result?.ok ? '' : (result?.error || '无法定位文件，可点「重新下载」。'));
           }
           return;
         }
@@ -359,7 +378,7 @@
       } catch (error) {
         const message = actionError(error);
         if (id) finish(jobs.get(id), {ok:false, error:message});
-        else if (record.revealToken) record.detail.textContent = message;
+        else if (record.revealToken) feedback(record, message);
         else state(record, '重试下载', message);
       }
     }, {signal:lifetime.signal});
@@ -427,11 +446,11 @@
     }
     const qualityLabel = globalThis.shizhenLinks?.mediaQualityLabel;
     if (qualityLabel) {
-      let quality = qualityLabel(target || {kind});
+      let quality = qualityLabel(target || {kind}, language);
       if (isVideo && media.videoWidth && media.videoHeight && !target?.width) {
         // Platform adapters may pick a different rendition from the one playing in the page.
-        const playback = qualityLabel({kind:'video',width:media.videoWidth,height:media.videoHeight});
-        quality = '当前播放 ' + playback + '；下载' + quality;
+        const playback = qualityLabel({kind:'video',width:media.videoWidth,height:media.videoHeight}, language);
+        quality = language === 'en' ? 'Playing: '+playback+'. Download: '+quality : '当前播放 ' + playback + '；下载' + quality;
       }
       if (quality !== record.quality) {
         record.quality = quality;
@@ -525,6 +544,10 @@
 
   const retiredStyle = new CSSStyleSheet();
   retiredStyle.replaceSync(':host { display: none !important; }');
+  function hasLabel(element, field, chinese) {
+    const value = element[field];
+    return value === chinese || value === globalThis.shizhenText('en', chinese);
+  }
   function retireHost(host) {
     if (ownHosts.has(host) || host.localName !== 'span' || !host.shadowRoot) return;
     const owner = host.getAttribute('data-shizhen-inline');
@@ -541,10 +564,11 @@
     const icon = download.querySelector('svg[aria-hidden="true"][viewBox="0 0 24 24"] > path[stroke="currentColor"][stroke-width="2"]');
     if (!download.matches('button[type="button"][aria-disabled]') ||
         !['M3 6h6l2 3h10v11H3z','M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4'].includes(icon?.getAttribute('d')) ||
-        !((again.matches('button[title="重新下载"]') && again.textContent === '重新下载') ||
-          (again.matches('button[title="取消保存"]') && again.textContent === '取消')) ||
-        !remix.matches('button[title="分析这份素材，生成创作提示词"],button[title="做同款：分析这份素材，生成创作提示词"]') ||
-        remix.textContent !== '做同款') return;
+        again.localName !== 'button' || remix.localName !== 'button' ||
+        !((hasLabel(again,'title','重新下载') && hasLabel(again,'textContent','重新下载')) ||
+          (hasLabel(again,'title','取消保存') && hasLabel(again,'textContent','取消'))) ||
+        !(hasLabel(remix,'title','做同款：分析这份素材，生成创作提示词') || remix.title === '分析这份素材，生成创作提示词') ||
+        !hasLabel(remix,'textContent','做同款')) return;
     // Old releases put a removed host back beside its media. Leave an empty, layout-free placeholder.
     retiredHosts.add(host);
     host.dataset.shizhenRetired = runtime.id;
@@ -674,11 +698,16 @@
   function apply(raw) {
     if (!live()) return;
     const settings = sites.normalize(raw);
+    const languageChanged = language !== settings.uiLanguage;
+    language = settings.uiLanguage;
     display = settings.inlineDisplay;
     const on = sites.inlineEnabled(settings, location.href);
     if (on && !session) begin();
     else if (!on && session) end();
-    for (const record of overlays.values()) reveal(record);
+    for (const record of overlays.values()) {
+      if (languageChanged) { paintLabels(record); place(record.media); describe(record); }
+      reveal(record);
+    }
   }
 
   // An invalidated world may still receive DOM events. Only that world may discard its own observers.

@@ -28,6 +28,9 @@ test('商店发行物排除受限站点的页面、普通链接、媒体读取�
   const {scanActiveTab, scanPostLink} = await load('actions.js');
   const {mediaNetwork} = await load('network.js');
   const {inlineEnabled} = await load('settings.js');
+  await load('ui-text.js');
+  await assert.rejects(scanPostLink('https://youtu.be/12345678901'), error =>
+    globalThis.shizhenText('en', error.message) === 'The Chrome Web Store edition does not support links from this site.');
   for (const url of ['https://m.youtube.com/watch?v=12345678901', 'https://www.youtube-nocookie.com/embed/12345678901',
     'https://youtu.be/12345678901', 'https://r1.googlevideo.com./videoplayback', 'https://cn.pornhub.com/view_video.php?viewkey=abc',
     'https://media.phncdn.com/clip.mp4', 'https://51cg55.example/clip.mp4']) {

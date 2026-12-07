@@ -7,7 +7,7 @@ import { resolveInlineMedia } from '../extension/inline-source.js';
 const {chromium} = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const browser = await chromium.launch({headless:true,executablePath:process.env.CHROME_BIN || undefined});
 const png = execFileSync('ffmpeg',['-nostdin','-v','error','-f','lavfi','-i','color=s=240x160','-frames:v','1','-f','image2pipe','-vcodec','png','-']);
-const scripts = ['site-rules.js','link-formats.js','inline-target.js','inline.js'].map(name=>fileURLToPath(new URL('../extension/'+name,import.meta.url)));
+const scripts = ['site-rules.js','ui-text.js','link-formats.js','inline-target.js','inline.js'].map(name=>fileURLToPath(new URL('../extension/'+name,import.meta.url)));
 try {
   const page = await browser.newPage({viewport:{width:1024,height:720}});
   let body;

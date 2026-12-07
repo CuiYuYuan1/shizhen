@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
-  <title>拾帧</title>
+  <title data-ui="拾帧">拾帧</title>
   <link rel="stylesheet" href="popup.css">
   <script type="module" src="popup.js"></script>
   <script type="module" src="popup-updates.js"></script>
@@ -13,134 +13,135 @@
   <header class="masthead">
     <div class="brand">
       <span class="brand-mark" aria-hidden="true"><i></i></span>
-      <h1>拾帧</h1>
+      <h1 data-ui="拾帧">拾帧</h1>
     </div>
     <div class="masthead-actions">
-      <button class="refresh" id="open-options" type="button" aria-pressed="false" aria-controls="options-panel">设置</button>
+      <button class="refresh" id="ui-language" type="button" lang="en" aria-label="Switch to English">English</button>
+      <button class="refresh" id="open-options" type="button" aria-pressed="false" aria-controls="options-panel" data-ui="设置">设置</button>
       <button class="refresh" id="refresh" type="button">
-        <span class="refresh-icon" aria-hidden="true">↻</span>重新扫描
+        <span class="refresh-icon" aria-hidden="true">↻</span><span data-ui="重新扫描">重新扫描</span>
       </button>
     </div>
   </header>
   <a id="release-update" class="release-update" target="_blank" rel="noopener noreferrer" hidden></a>
   <main>
-    <nav class="views" aria-label="查看资源">
-      <button type="button" id="current-view" aria-pressed="true" aria-controls="current-panel">本页资源</button>
-      <button type="button" id="recent-view" aria-pressed="false" aria-controls="recent-panel">最近保存</button>
+    <nav class="views" aria-label="查看资源" data-ui-aria="查看资源">
+      <button type="button" id="current-view" aria-pressed="true" aria-controls="current-panel" data-ui="本页资源">本页资源</button>
+      <button type="button" id="recent-view" aria-pressed="false" aria-controls="recent-panel" data-ui="最近保存">最近保存</button>
     </nav>
     <div id="current-panel">
       <div class="site-bar" id="site-bar" hidden>
         <label class="site-switch">
           <input type="checkbox" role="switch" id="site-toggle">
-          <span>在此网站显示按钮</span>
+          <span data-ui="在此网站显示按钮">在此网站显示按钮</span>
         </label>
         <span class="site-host" id="site-host"></span>
       </div>
       <p class="site-hint" id="site-hint" hidden></p>
       <p id="inline-site-status" role="status" hidden></p>
       <details class="link-lookup">
-        <summary>粘贴链接或分享口令</summary>
+        <summary data-ui="粘贴链接或分享口令">粘贴链接或分享口令</summary>
         <form id="link-form">
-          <label for="post-link">帖子链接、分享口令或文件直链</label>
+          <label for="post-link" data-ui="帖子链接、分享口令或文件直链">帖子链接、分享口令或文件直链</label>
           <div class="link-inputs">
-            <input id="post-link" type="text" inputmode="url" placeholder="粘贴链接或整段分享文字" required autocomplete="off" spellcheck="false">
-            <button id="lookup" type="submit">识别</button>
+            <input id="post-link" type="text" inputmode="url" placeholder="粘贴链接或整段分享文字" data-ui-placeholder="粘贴链接或整段分享文字" required autocomplete="off" spellcheck="false">
+            <button id="lookup" type="submit" data-ui="识别">识别</button>
           </div>
         </form>
       </details>
       <div class="source" id="source" hidden>
-        <p class="eyebrow" id="source-label">当前页面</p>
+        <p class="eyebrow" id="source-label" data-ui="当前页面">当前页面</p>
         <p class="source-title" id="page-title"></p>
       </div>
       <section class="media" aria-labelledby="media-heading" aria-busy="true" id="media">
         <div class="media-header">
-          <h2 id="media-heading">可下载资源</h2>
+          <h2 id="media-heading" data-ui="可下载资源">可下载资源</h2>
           <div class="media-tools"><span class="count" id="count" hidden></span>
-            <button type="button" id="download-all" hidden>一键下载</button></div>
+            <button type="button" id="download-all" hidden data-ui="一键下载">一键下载</button></div>
         </div>
-        <p class="message" id="message" role="status">正在扫描页面…</p>
+        <p class="message" id="message" role="status" data-ui="正在扫描页面…">正在扫描页面…</p>
         <ul id="items"></ul>
         <p class="hint" id="hint" hidden></p>
-        <button type="button" class="refresh open-page" id="open-page" hidden>前往页面</button>
+        <button type="button" class="refresh open-page" id="open-page" hidden data-ui="前往页面">前往页面</button>
       </section>
     </div>
     <section id="recent-panel" aria-labelledby="recent-view" hidden>
       <div class="media-header">
         <p class="meta" id="recent-count" aria-live="polite" hidden></p>
-        <button type="button" id="clear-recent" class="text-action" hidden>清空记录</button>
+        <button type="button" id="clear-recent" class="text-action" hidden data-ui="清空记录">清空记录</button>
       </div>
       <div class="recent-tools" id="recent-tools" hidden>
-        <input type="search" id="recent-search" placeholder="搜索文件名、标题或网站" aria-label="搜索保存记录" autocomplete="off" spellcheck="false">
-        <div class="kind-filters" id="kind-filters" role="group" aria-label="按类型筛选">
-          <button type="button" data-kind="" aria-pressed="true">全部</button>
-          <button type="button" data-kind="image" aria-pressed="false">图片</button>
-          <button type="button" data-kind="video" aria-pressed="false">视频</button>
-          <button type="button" data-kind="audio" aria-pressed="false">音频</button>
-          <button type="button" data-kind="document" aria-pressed="false">文档</button>
+        <input type="search" id="recent-search" placeholder="搜索文件名、标题或网站" data-ui-placeholder="搜索文件名、标题或网站" aria-label="搜索保存记录" data-ui-aria="搜索保存记录" autocomplete="off" spellcheck="false">
+        <div class="kind-filters" id="kind-filters" role="group" aria-label="按类型筛选" data-ui-aria="按类型筛选">
+          <button type="button" data-kind="" aria-pressed="true" data-ui="全部">全部</button>
+          <button type="button" data-kind="image" aria-pressed="false" data-ui="图片">图片</button>
+          <button type="button" data-kind="video" aria-pressed="false" data-ui="视频">视频</button>
+          <button type="button" data-kind="audio" aria-pressed="false" data-ui="音频">音频</button>
+          <button type="button" data-kind="document" aria-pressed="false" data-ui="文档">文档</button>
         </div>
       </div>
       <div id="clear-prompt" hidden>
-        <p>清空保存记录？已下载的文件会保留。</p>
-        <button type="button" class="refresh" id="cancel-clear">取消</button>
-        <button type="button" class="refresh" id="confirm-clear">确认清空</button>
+        <p data-ui="清空保存记录？已下载的文件会保留。">清空保存记录？已下载的文件会保留。</p>
+        <button type="button" class="refresh" id="cancel-clear" data-ui="取消">取消</button>
+        <button type="button" class="refresh" id="confirm-clear" data-ui="确认清空">确认清空</button>
       </div>
       <p id="recent-status" class="message" role="status"></p>
       <ul id="recent-items"></ul>
     </section>
-    <section id="options-panel" class="options-panel" aria-label="拾帧设置" hidden>
+    <section id="options-panel" class="options-panel" aria-label="拾帧设置" data-ui-aria="拾帧设置" hidden>
       <div class="options-head">
         <div>
-          <p class="eyebrow">偏好设置</p>
-          <p class="options-lead">设置只保存在当前浏览器里，修改实时生效。</p>
+          <p class="eyebrow" data-ui="偏好设置">偏好设置</p>
+          <p class="options-lead" data-ui="设置只保存在当前浏览器里，修改实时生效。">设置只保存在当前浏览器里，修改实时生效。</p>
         </div>
         <span id="options-status" class="options-status" role="status" aria-live="polite" hidden></span>
       </div>
 
       <section class="opt-card" aria-labelledby="opt-inline-heading">
-        <h2 id="opt-inline-heading">网页上的下载按钮</h2>
+        <h2 id="opt-inline-heading" data-ui="网页上的下载按钮">网页上的下载按钮</h2>
         <fieldset class="opt-group">
-          <legend>什么时候显示</legend>
-          <label class="opt-choice"><input type="radio" name="inlineDisplay" value="hover"><span>鼠标移到图片或视频上时显示（推荐）</span></label>
-          <label class="opt-choice"><input type="radio" name="inlineDisplay" value="always"><span>一直显示</span></label>
-          <p class="opt-note">文件链接旁的小按钮一直显示。保存中、保存完成和出错时，按钮也会留在原处。</p>
+          <legend data-ui="什么时候显示">什么时候显示</legend>
+          <label class="opt-choice"><input type="radio" name="inlineDisplay" value="hover"><span data-ui="鼠标移到图片或视频上时显示（推荐）">鼠标移到图片或视频上时显示（推荐）</span></label>
+          <label class="opt-choice"><input type="radio" name="inlineDisplay" value="always"><span data-ui="一直显示">一直显示</span></label>
+          <p class="opt-note" data-ui="文件链接旁的小按钮一直显示。保存中、保存完成和出错时，按钮也会留在原处。">文件链接旁的小按钮一直显示。保存中、保存完成和出错时，按钮也会留在原处。</p>
         </fieldset>
         <fieldset class="opt-group">
-          <legend>在哪些网站显示</legend>
-          <label class="opt-choice"><input type="radio" name="inlineScope" value="builtin"><span>只在支持的网站（抖音、小红书、B 站、X、知乎、贴吧等）</span></label>
-          <label class="opt-choice"><input type="radio" name="inlineScope" value="all"><span>所有网站</span></label>
-          <p class="opt-note">其他网站可在顶部切换「在此网站显示按钮」单独开启或关闭。</p>
+          <legend data-ui="在哪些网站显示">在哪些网站显示</legend>
+          <label class="opt-choice"><input type="radio" name="inlineScope" value="builtin"><span data-ui="只在支持的网站（抖音、小红书、B 站、X、知乎、贴吧等）">只在支持的网站（抖音、小红书、B 站、X、知乎、贴吧等）</span></label>
+          <label class="opt-choice"><input type="radio" name="inlineScope" value="all"><span data-ui="所有网站">所有网站</span></label>
+          <p class="opt-note" data-ui="其他网站可在顶部切换「在此网站显示按钮」单独开启或关闭。">其他网站可在顶部切换「在此网站显示按钮」单独开启或关闭。</p>
         </fieldset>
         <div class="opt-sites">
-          <h3>单独设置过的网站</h3>
-          <p id="options-sites-empty" class="opt-note">还没有单独设置过的网站。</p>
+          <h3 data-ui="单独设置过的网站">单独设置过的网站</h3>
+          <p id="options-sites-empty" class="opt-note" data-ui="还没有单独设置过的网站。">还没有单独设置过的网站。</p>
           <ul id="options-sites"></ul>
         </div>
       </section>
 
       <section class="opt-card" aria-labelledby="opt-save-heading">
-        <h2 id="opt-save-heading">保存规则</h2>
+        <h2 id="opt-save-heading" data-ui="保存规则">保存规则</h2>
         <fieldset class="opt-group">
-          <legend>WebP、AVIF 静态图片</legend>
-          <label class="opt-choice"><input type="radio" name="imageFormat" value="original"><span>保留原格式（推荐，体积更小）</span></label>
-          <label class="opt-choice"><input type="radio" name="imageFormat" value="png"><span>转成 PNG，另提供「保存原格式」</span></label>
+          <legend data-ui="WebP、AVIF 静态图片">WebP、AVIF 静态图片</legend>
+          <label class="opt-choice"><input type="radio" name="imageFormat" value="original"><span data-ui="保留原格式（推荐，体积更小）">保留原格式（推荐，体积更小）</span></label>
+          <label class="opt-choice"><input type="radio" name="imageFormat" value="png"><span data-ui="转成 PNG，另提供「保存原格式」">转成 PNG，另提供「保存原格式」</span></label>
         </fieldset>
         <fieldset class="opt-group">
-          <legend>文件位置和名称</legend>
-          <label class="site-switch opt-switch"><input type="checkbox" role="switch" name="fileSubfolder"><span>按来源网站放进子文件夹（如「拾帧/小红书/」）</span></label>
-          <label class="site-switch opt-switch"><input type="checkbox" role="switch" name="fileDate"><span>文件名前加保存日期（如「2026-12-04 标题.jpg」）</span></label>
+          <legend data-ui="文件位置和名称">文件位置和名称</legend>
+          <label class="site-switch opt-switch"><input type="checkbox" role="switch" name="fileSubfolder"><span data-ui="按来源网站放进子文件夹（如「拾帧/小红书/」）">按来源网站放进子文件夹（如「拾帧/小红书/」）</span></label>
+          <label class="site-switch opt-switch"><input type="checkbox" role="switch" name="fileDate"><span data-ui="文件名前加保存日期（如「2026-12-04 标题.jpg」）">文件名前加保存日期（如「2026-12-04 标题.jpg」）</span></label>
         </fieldset>
       </section>
 
       <section class="opt-card" aria-labelledby="opt-history-heading">
-        <h2 id="opt-history-heading">最近保存与视觉动效</h2>
+        <h2 id="opt-history-heading" data-ui="最近保存与视觉动效">最近保存与视觉动效</h2>
         <div class="opt-inline-row">
-          <label for="opt-history-limit">保留最近记录条数</label>
+          <label for="opt-history-limit" data-ui="保留最近记录条数">保留最近记录条数</label>
           <select id="opt-history-limit" name="historyLimit"></select>
         </div>
-        <p class="opt-note">删除记录不会删除已下载到本地的文件。</p>
+        <p class="opt-note" data-ui="删除记录不会删除已下载到本地的文件。">删除记录不会删除已下载到本地的文件。</p>
         <div class="opt-divider"></div>
-        <label class="site-switch opt-switch"><input type="checkbox" role="switch" name="spiderEffect"><span>重新扫描网页与「做同款」时显示蜘蛛巡检动效</span></label>
-        <p class="opt-note">纯本地 Canvas 绘制；开启系统「减弱动态效果」时自动停用。</p>
+        <label class="site-switch opt-switch"><input type="checkbox" role="switch" name="spiderEffect"><span data-ui="重新扫描网页与「做同款」时显示蜘蛛巡检动效">重新扫描网页与「做同款」时显示蜘蛛巡检动效</span></label>
+        <p class="opt-note" data-ui="纯本地 Canvas 绘制；开启系统「减弱动态效果」时自动停用。">纯本地 Canvas 绘制；开启系统「减弱动态效果」时自动停用。</p>
       </section>
     </section>
   </main>

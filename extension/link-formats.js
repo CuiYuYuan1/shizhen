@@ -235,19 +235,19 @@
     return Number.isInteger(n) && n > 0 && n <= 65536 ? n : undefined;
   }
 
-  function mediaQualityLabel({kind, width, height, sourceQuality}) {
+  function mediaQualityLabel({kind, width, height, sourceQuality}, language = 'zh-CN') {
     if (kind !== 'image' && kind !== 'video') return '';
     const parts = [];
-    if (kind === 'image' && sourceQuality === 'original') parts.push('原图');
-    if (kind === 'image' && sourceQuality === 'candidate') parts.push('网页版本');
+    if (kind === 'image' && sourceQuality === 'original') parts.push(language === 'en' ? 'Original image' : '原图');
+    if (kind === 'image' && sourceQuality === 'candidate') parts.push(language === 'en' ? 'Page version' : '网页版本');
     if (pixelDimension(width) && pixelDimension(height)) {
       if (kind === 'video') {
         const tier = videoSizes.get(Math.max(width,height) + 'x' + Math.min(width,height));
         if (tier) parts.push(tier);
       }
-      parts.push(width + ' × ' + height + ' 像素');
+      parts.push(width + ' × ' + height + (language === 'en' ? ' px' : ' 像素'));
     } else {
-      parts.push(kind === 'image' ? '尺寸未知' : '分辨率未知');
+      parts.push(language === 'en' ? (kind === 'image' ? 'Dimensions unknown' : 'Resolution unknown') : (kind === 'image' ? '尺寸未知' : '分辨率未知'));
     }
     return parts.join(' · ');
   }
