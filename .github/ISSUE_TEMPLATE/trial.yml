@@ -1,0 +1,46 @@
+name: 试用反馈 / Trial feedback
+description: 记录一次真实的保存或素材分析。Tell us about one download or analysis.
+title: "[Trial] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        欢迎成功案例和问题。这里的内容是公开的。请先移除私人帖子、签名下载链接、账号信息和 API Key。
+        Both successes and problems are welcome. Use a public sample and remove private links, account details and keys.
+  - type: input
+    id: version
+    attributes:
+      label: 环境 / Environment
+      description: 拾帧版本、Chrome 版本、操作系统。Shizhen version, Chrome version and OS.
+    validations:
+      required: true
+  - type: dropdown
+    id: entry
+    attributes:
+      label: 使用入口 / Entry point
+      options:
+        - 网页下载按钮 / In-page download
+        - 本页资源 / Page resources
+        - 最近保存 / Recent saves
+        - 做同款 / Creative prompt
+        - 连接器安装 / Connector installation
+        - 其他 / Other
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: 你做了什么，结果怎样？ / What did you try and what happened?
+      description: 请列出操作、预期和实际结果。Include the steps, expected result and actual result.
+    validations:
+      required: true
+  - type: input
+    id: sample
+    attributes:
+      label: 可公开的复现页 / Public sample page (optional)
+  - type: checkboxes
+    id: reuse
+    attributes:
+      label: 案例授权 / Case study
+      options:
+        - label: 可以联系我核对公开案例的署名与内容。You may ask me about including this in a case study.

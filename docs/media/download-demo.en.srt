@@ -1,0 +1,19 @@
+1
+00:00:00,000 --> 00:00:03,899
+Hover over an image on a page where Shizhen is enabled.
+
+2
+00:00:03,900 --> 00:00:07,499
+Click Download. Once saved, reveal the file or download it again.
+
+3
+00:00:07,500 --> 00:00:10,299
+Click Recreate on the video to open its workbench.
+
+4
+00:00:10,300 --> 00:00:13,499
+Shizhen samples six frames locally from this six-second clip.
+
+5
+00:00:13,500 --> 00:00:17,050
+Expand the storyboard to inspect each frame and its timestamp.
