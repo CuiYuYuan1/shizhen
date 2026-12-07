@@ -1,5 +1,6 @@
 import {ensureInlineButtons} from './inline-sites.js';
 import { scanActiveTab, scanPostLink } from './actions.js';
+import {followFeed} from './feed-watch.js';
 import { canRemix, permissionPattern, resourceFromLink } from './shared.js';
 import { assetKey, savedDownloads, recordStore, listRecent, clearRecent, forgetRecent, revealRecent, privateWindow } from './history.js';
 import {openRemix} from './remix-launch.js';
@@ -274,7 +275,54 @@ chrome.storage.session.onChanged.addListener(changes=>{
   renderBatch();
 });
 
-async function scan(url = '', {animateSpider = false} = {}) {
+let feedPage = null, feedWatch = null;
+function syncFeedWatch() {
+  const page = currentPanel.hidden ? null : feedPage;
+  if (feedWatch?.page === page) return;
+  if (feedWatch && page && feedWatch.page.documentId === page.documentId) {
+    feedWatch.page = page;
+    return;
+  }
+  feedWatch?.port?.disconnect();
+  feedWatch = null;
+  if (!page) return;
+  const watch = feedWatch = {page};
+  let busy = false, pending = false;
+  async function update() {
+    pending = true;
+    if (busy) return;
+    busy = true;
+    try {
+      let previous = watch.page, newest = null;
+      while (pending && feedWatch === watch) {
+        pending = false;
+        const result = await scanActiveTab(previous);
+        if (feedWatch !== watch) return;
+        if (result?.inactive) { feedPage = null; syncFeedWatch(); return; }
+        if (result) {
+          newest = result;
+          previous = result.page;
+          // A public post lookup can outlast the card it was for. Check the local
+          // signature again before rendering; an unchanged card makes no request.
+          pending = Boolean(previous?.feedSignature);
+        }
+        if (!pending && newest) {
+          await scan('',{feedResult:newest});
+          newest = null;
+        }
+      }
+    } catch (error) {
+      if (feedWatch === watch) announcement.textContent = error.message || '暂时无法更新本页资源。';
+    } finally { busy = false; }
+  }
+  followFeed(page,update).then(port => {
+    if (feedWatch === watch) watch.port = port;
+    else port.disconnect();
+  }, () => { if (feedWatch === watch) feedWatch = null; });
+}
+
+async function scan(url = '', {animateSpider = false, feedResult = null} = {}) {
+  if (!feedResult) { feedPage = null; syncFeedWatch(); }
   const request = ++latestScan;
   refresh.disabled = true;
   lookup.disabled = Boolean(url);
@@ -287,7 +335,7 @@ async function scan(url = '', {animateSpider = false} = {}) {
   message.textContent = url ? '正在识别链接…' : '正在扫描页面…';
   announcement.textContent = '';
   try {
-    const result = url ? await scanPostLink(url) : await scanActiveTab();
+    const result = feedResult || (url ? await scanPostLink(url) : await scanActiveTab());
     if (request !== latestScan) return;
     if (result.platformPage) {
       await showPlatformPage(result.platformPage, request);
@@ -296,6 +344,8 @@ async function scan(url = '', {animateSpider = false} = {}) {
     if (animateSpider && result.page) void triggerPageSpider(result.page);
     if (result.page) await ensurePageButtons(result.page);
     if (request !== latestScan) return;
+    feedPage = result.page?.feedSignature ? result.page : null;
+    syncFeedWatch();
     sourceLabel.textContent = url ? '链接来源' : '当前页面';
     const title = result.title || (url ? '文件来源' : '当前页面');
     pageTitle.textContent = title;
@@ -701,6 +751,7 @@ function chooseView(recent) {
   recentPanel.hidden = !recent;
   currentView.setAttribute('aria-pressed', String(!recent));
   recentView.setAttribute('aria-pressed', String(recent));
+  syncFeedWatch();
   if (recent) loadRecent();
 }
 
@@ -711,6 +762,7 @@ function toggleOptions(show = optionsPanel.hidden) {
   }
   currentPanel.hidden = recentPanel.hidden = refresh.hidden = true;
   optionsPanel.hidden = false;
+  syncFeedWatch();
   openOptions.setAttribute('aria-pressed', 'true');
   openOptions.textContent = '← 返回';
   currentView.setAttribute('aria-pressed', 'false');

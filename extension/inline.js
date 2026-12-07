@@ -414,7 +414,7 @@
       reset(record);
     }
     record.remix.hidden = adjacent && !globalThis.shizhenLinks.canRemix(target);
-    if (record.target && (record.target.playerURL || !isVideo || media.currentSrc !== record.target.src || location.href !== record.target.pageURL) && !stillOnMedia(record, target)) {
+    if (record.target && !stillOnMedia(record, target)) {
       reset(record);
     }
     if (adjacent) {
@@ -573,29 +573,35 @@
     const changes = new MutationObserver(records => {
       if (!live()) return;
       if (records.some(change => change.removedNodes.length)) prune();
-      const changedFiles = new Set();
+      // A recycled slot can receive a new original URL without reloading its thumbnail.
+      const changedMedia = new Set();
       for (const change of records) {
         const el = change.target.nodeType === Node.ELEMENT_NODE ? change.target : change.target.parentElement;
         if (change.attributeName === 'style' || change.attributeName === 'class') {
           if (change.attributeName === 'class' && location.origin === 'https://www.xiaohongshu.com' && el.matches('.note-slider .swiper-slide')) {
-            for (const img of el.querySelectorAll('img')) changedFiles.add(img);
+            for (const img of el.querySelectorAll('img')) changedMedia.add(img);
           }
-          if (overlays.has(el) && el.matches(fileElements)) changedFiles.add(el);
+          if (overlays.has(el) && el.matches(fileElements)) changedMedia.add(el);
           continue;
         }
-        if (change.type === 'attributes' && el?.matches(fileElements)) {
-          changedFiles.add(el);
-          if (el.localName === 'a') for (const nested of el.querySelectorAll('audio,object,embed,iframe')) changedFiles.add(nested);
+        if (change.type === 'attributes' && el) {
+          if (isMedia(el) || el.matches(fileElements)) changedMedia.add(el);
+          if (el.localName === 'a') for (const nested of el.querySelectorAll(mediaElements)) changedMedia.add(nested);
+          if (el.localName === 'source') {
+            const media = el.parentElement?.matches('picture') ? el.parentElement.querySelector('img') : el.parentElement;
+            if (isMedia(media)) changedMedia.add(media);
+          }
         }
         const owner = el?.closest('a,audio,object');
-        if (owner) changedFiles.add(owner);
-        if (overlays.has(change.previousSibling) && change.previousSibling.matches(fileElements)) changedFiles.add(change.previousSibling);
+        if (owner) changedMedia.add(owner);
+        if (overlays.has(change.previousSibling) && change.previousSibling.matches(fileElements)) changedMedia.add(change.previousSibling);
         for (const node of change.addedNodes) if (node.nodeType === Node.ELEMENT_NODE) discover(node);
       }
-      for (const el of changedFiles) place(el);
+      for (const el of changedMedia) place(el);
     });
     changes.observe(root,{subtree:true,childList:true,characterData:true,attributes:true,
-      attributeFilter:['href','download','src','type','data','title','aria-label','controls','hidden','style','class']});
+      attributeFilter:['href','download','src','srcset','sizes','media','poster','data-original','data-fullres-src','data-actualsrc','data-src','data-srcset',
+        'type','data','title','aria-label','controls','hidden','style','class']});
     scope.addEventListener('abort',() => { roles.disconnect(); changes.disconnect(); },{once:true});
     discover(root);
   }

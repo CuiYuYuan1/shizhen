@@ -18,6 +18,7 @@ globalThis.shizhenInlineTarget = function (video) {
   if (video.matches('img,audio,a,embed,object,iframe')) {
     const target = video instanceof HTMLImageElement ? imageTarget(video) : attachmentTarget(video);
     if (target && !target.postURL) target.postURL = inlineCardLink(video);
+    if (target) target.title = tiebaCardTitle(video) || target.title;
     return target;
   }
   if (!(video instanceof HTMLVideoElement) || !video.isConnected || video.mediaKeys || (video.srcObject && !shizhenNotePlayerURL(video))) {
@@ -76,6 +77,10 @@ globalThis.shizhenInlineTarget = function (video) {
     target.genericPlayer = true;
     const configured = shizhenConfiguredPlayerURL(video);
     if (configured) target.playerURL = configured;
+  }
+  if (!target.postURL && communityFeedCard(video)) {
+    target.postURL = inlineCardLink(video);
+    target.title = tiebaCardTitle(video) || target.title;
   }
   return target;
 };
@@ -141,8 +146,41 @@ function xCardTools(element) {
   return {owner:ownerOf(element), ownerOf, cardURL, permalink};
 }
 
+function tiebaCardTitle(element) {
+  if (!['tieba.baidu.com','c.tieba.baidu.com'].includes(location.host)) return '';
+  return element.closest('.thread-card')?.querySelector('.thread-title')?.textContent.trim().slice(0,200);
+}
+
+function communityFeedCard(element) {
+  const {host,pathname} = location;
+  if (['tieba.baidu.com','c.tieba.baidu.com'].includes(host) && !pathname.startsWith('/p/')) {
+    return element.closest('.j_thread_list,.threadlist_li,#thread_list > li,.thread-item,.thread-card,.feed-item,article,[role="article"]');
+  }
+  if (host === 'www.zhihu.com' && !/^\/(?:question|answer|zvideo|pin)\//.test(pathname)) {
+    return element.closest('.TopstoryItem,.List-item,.SearchResult-Card,.ExploreSpecialCard,article,[role="article"]') || element.closest('.ContentItem');
+  }
+  return null;
+}
+
 function inlineCardLink(element) {
   const host = location.hostname;
+  const card = communityFeedCard(element);
+  if (card) {
+    const posts = new Set();
+    for (const node of card.querySelectorAll('meta[itemprop="url"],.thread-content-link[href],.j_th_tit[href],.threadlist_title a[href],.ContentItem-title a[href],.ExploreSpecialCard-title[href],h2 a[href],h3 a[href]')) {
+      if (communityFeedCard(node) !== card) continue;
+      const raw = node.href || node.content;
+      if (!raw || !URL.canParse(raw,document.baseURI)) continue;
+      const link = new URL(raw,document.baseURI);
+      if (link.username || link.password || link.protocol !== 'https:' || link.port) continue;
+      const tieba = host !== 'www.zhihu.com' && link.origin === location.origin && /^\/p\/\d{1,22}\/?$/.test(link.pathname);
+      const zhihu = host === 'www.zhihu.com' && (
+        (link.origin === location.origin && /^\/(?:question\/\d+\/answer|answer|zvideo|pin|special)\/\d{1,22}\/?$/.test(link.pathname)) ||
+        (link.origin === 'https://zhuanlan.zhihu.com' && /^\/p\/\d{1,22}\/?$/.test(link.pathname)));
+      if (tieba || zhihu) posts.add(link.origin + link.pathname.replace(/\/$/,''));
+    }
+    if (posts.size === 1) return [...posts][0];
+  }
   if (/^(?:(?:www|mobile)\.)?(?:x|twitter)\.com$/.test(host)) {
     const {owner, cardURL} = xCardTools(element);
     const quote = owner && (!owner.matches('article') || owner.parentElement?.closest('article'));
@@ -190,6 +228,7 @@ function attachmentTarget(el) {
     if (source?.type) mime = source.type.slice(0,180);
   } else if (anchor) {
     if (!el.getAttribute('href')?.trim().split('#')[0] || el.closest('audio,video')) return null;
+    if (el.matches('.thread-content-link') && communityFeedCard(el)?.matches('.thread-card')) return null;
     raw = el.href;
     if (/^(?:(?:www|mobile)\.)?(?:x|twitter)\.com$/.test(location.hostname) &&
         URL.canParse(raw) && new URL(raw).hostname === 't.co' && /^https?:\/\//i.test(el.title)) {
@@ -231,16 +270,17 @@ globalThis.shizhenInlineImageLink = function (image) {
 
 function imageTarget(image) {
   if (!image.isConnected || !image.complete || !image.naturalWidth) return null;
-  if (image.closest('video,shreddit-player,reddit-video-player,[data-testid="videoPlayer"],[data-testid="videoComponent"],.bpx-player-container,.bilibili-player,nav,aside,footer,[role="navigation"],[role="complementary"],[data-testid*="avatar" i],[class~="avatar" i],[class~="emoji" i],[class~="sidebar" i]')) return null;
+  if (image.closest('video,shreddit-player,reddit-video-player,[data-testid="videoPlayer"],[data-testid="videoComponent"],.bpx-player-container,.bilibili-player,aside,footer,[role="complementary"],[data-testid*="avatar" i],[class~="avatar" i],[class~="emoji" i],[class~="sidebar" i]')) return null;
 
   function url(raw) {
     if (!raw || !URL.canParse(raw, document.baseURI)) return null;
     const candidate = new URL(raw, document.baseURI);
     return /^https?:$/.test(candidate.protocol) && !candidate.username && !candidate.password ? candidate : null;
   }
-  const shown = url(image.currentSrc || image.src);
+  const shown = url(image.currentSrc || image.src) || url(image.dataset.src);
   if (!shown) return null;
   const link = globalThis.shizhenInlineImageLink(image);
+  const navigation = image.closest('nav,[role="navigation"]');
   const xSite = /^(?:(?:www|mobile)\.)?(?:x|twitter)\.com$/.test(location.hostname);
   if (xSite) {
     if (shown.origin !== 'https://pbs.twimg.com' || !shown.pathname.startsWith('/media/')) return null;
@@ -249,18 +289,22 @@ function imageTarget(image) {
     shown.searchParams.set('name','orig');
     const photoLink = url(link?.href);
     const attachment = photoLink?.origin === location.origin && photoLink.pathname.match(/^\/(?:\w+|i\/web)\/status(?:es)?\/(\d{1,22})\/photo\/([1-9]\d*)\/?$/i);
+    // X wraps post galleries in a navigation region for the previous/next controls.
+    if (navigation && !(attachment && image.closest('article[data-testid="tweet"] :is(nav,[role="navigation"]) [data-testid="ScrollSnap-List"]'))) return null;
     return {kind:'image', pageURL:location.href, src:shown.href, postURL:attachment ? photoLink.href : '',
       title:attachment ? 'X 帖子 ' + attachment[1] : 'X 图片',
       label:attachment ? '附件 ' + attachment[2] + ' · 帖子图片' : shown.pathname.split('/').pop().split(/[.:]/)[0] || '帖子图片'};
   }
-  if (!image.closest('article,main,[role="main"],figure,picture,.cooked,shreddit-post,[slot="post-media-container"],[role="dialog"]') &&
+  if (navigation) return null;
+  if (!image.closest('article,main,[role="main"],figure,picture,.cooked,shreddit-post,[slot="post-media-container"],[role="dialog"]') && !communityFeedCard(image) &&
       !document.contentType.startsWith('image/')) return null;
   if (/\/(?:avatars?|profile_images|emojis?|icons?|logos?)\//i.test(shown.pathname) ||
       /\.(?:svgz?|ico)$/i.test(shown.pathname) || image.closest('header,[class~="logo" i],[class~="recommendations" i]')) return null;
   if (Math.max(image.naturalWidth,image.width) < 120 || Math.max(image.naturalHeight,image.height) < 72) return null;
   const linked = url(link?.href);
   const imageExt = /\.(?:jpe?g|png|gif|webp|avif|bmp|tiff?|heic|heif)$/i;
-  let full = linked && imageExt.test(linked.pathname) ? linked : url(image.getAttribute('data-original')) || url(image.getAttribute('data-fullres-src'));
+  let full = linked && imageExt.test(linked.pathname) ? linked :
+    url(image.dataset.original) || url(image.dataset.fullresSrc) || url(image.dataset.actualsrc);
   if (!full) {
     const sets = [...Array.from(image.closest('picture')?.querySelectorAll('source[srcset]') || [], s => s.srcset), image.srcset, image.getAttribute('data-srcset')];
     for (const set of sets) {
@@ -274,6 +318,7 @@ function imageTarget(image) {
       }
     }
   }
-  return {kind:'image', pageURL:location.href, src:(full || shown).href, title:document.title.slice(0,200),
-    label:(image.alt || (full || shown).pathname.split('/').pop()?.replace(/\.[a-z0-9]+$/i,'') || '图片').slice(0,100)};
+  full ||= url(image.dataset.src) || shown;
+  return {kind:'image', pageURL:location.href, src:full.href, title:document.title.slice(0,200),
+    label:(image.alt || full.pathname.split('/').pop()?.replace(/\.[a-z0-9]+$/i,'') || '图片').slice(0,100)};
 }

@@ -71,8 +71,9 @@ export async function scanPostLink(value) {
   return clean({title:item.label, items:[item], sourceURL:url.origin});
 }
 
-export async function scanActiveTab() {
+export async function scanActiveTab(previousFeed) {
   const [tab] = await chrome.tabs.query({active:true, currentWindow:true});
+  if (previousFeed && previousFeed.tabId !== tab?.id) return {inactive:true};
   if (!tab?.id) throw new Error('找不到当前标签页。');
   let injection;
   try {
@@ -85,6 +86,11 @@ export async function scanActiveTab() {
   const result = injection?.result;
   if (!result || !Array.isArray(result.items)) throw new Error('页面尚未加载完成，请重新扫描。');
   const page = {url:result.pageUrl, tabId:tab.id, documentId:injection.documentId};
+  if (result.isFeed) {
+    // Compare the visible post and its local media before doing any remote post lookup.
+    page.feedSignature = JSON.stringify([result.pageUrl,result.sourceURL,result.xPostId,result.title,result.items,result.resources]);
+    if (previousFeed && previousFeed.documentId === page.documentId && previousFeed.feedSignature === page.feedSignature) return null;
+  }
   if (result.pageUrl) {
     const url = new URL(result.pageUrl);
     const documentTarget = {tabId:page.tabId,documentIds:[page.documentId]};

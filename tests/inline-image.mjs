@@ -38,8 +38,10 @@ try {
       '<figure id="tile2" style="position:relative"><div style="isolation:isolate"><div>'+src+'</div></div>'+
       '<a style="position:absolute;inset:0;z-index:10" href="'+href+'"></a></figure>';
   };
-  await open(x,'<main class="xl:[--x-sidebar-wide:1]"><article>'+img('avatar','https://pbs.twimg.com/profile_images/user/avatar.jpg')+
-    '<div role="link" tabindex="0">'+gallery(1)+gallery(2)+'</div>'+
+  await open(x,'<main class="xl:[--x-sidebar-wide:1]"><article data-testid="tweet">'+img('avatar','https://pbs.twimg.com/profile_images/user/avatar.jpg')+
+    '<nav role="navigation"><div data-testid="ScrollSnap-SwipeableList"><div role="tablist" data-testid="ScrollSnap-List">'+
+    gallery(1)+gallery(2)+img('unlinked',pbs+'decoration.jpg')+'</div></div></nav>'+
+    '<nav><a href="/source/status/23/photo/3">'+img('nav-photo',pbs+'nav.jpg')+'</a></nav>'+
     '<div data-testid="videoPlayer">'+img('poster',pbs+'poster.jpg')+'</div></article></main>');
   const buttons = page.getByRole('button',{name:'下载这张图片',exact:true});
   await buttons.nth(1).waitFor();

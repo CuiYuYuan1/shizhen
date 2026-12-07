@@ -3,6 +3,7 @@ export function scanPage(suffixes = [], allowedFrames) {
   const pageUrl = location.href;
   const site = location.hostname.toLowerCase();
   const isX = /^(?:[\w-]+\.)?(?:x|twitter)\.com$/.test(site);
+  const tiebaFeed = /^(?:c\.)?tieba\.baidu\.com$/.test(site) && /^\/(?:$|index\.html$|(?:f|index|home|hottopic)(?:\/|$))/.test(location.pathname);
   const isReddit = /^(?:[\w-]+\.)?reddit\.com$/.test(site);
   const supportsGenericPlayers = hostname => !/(^|\.)(?:x\.com|twitter\.com|reddit\.com|bsky\.app|bilibili\.com|douyin\.com|xiaohongshu\.com|zhihu\.com|baidu\.com|youtube\.com|youtube-nocookie\.com|youtu\.be|pornhub\.com)$/.test(hostname);
   const genericPlayerSite = supportsGenericPlayers(site);
@@ -44,6 +45,7 @@ export function scanPage(suffixes = [], allowedFrames) {
     for (const el of nodes) {
       if (resources.length >= 160) break;
       if (el.closest(excluded) || !belongs(el)) continue;
+      if (tiebaFeed && el.matches('a.thread-content-link')) continue;
       const audio = el.closest('audio');
       const anchor = el.localName === 'a';
       if (anchor && !el.getAttribute('href')?.trim().split('#')[0]) continue;
@@ -84,18 +86,33 @@ export function scanPage(suffixes = [], allowedFrames) {
     }
     items.set(u.href, item);
   }
-  function inView(el) {
-    const r = el.getBoundingClientRect();
-    if (!r.width || r.bottom <= 0 || r.top >= innerHeight) return -1;
-    return Math.min(r.bottom, innerHeight) - Math.max(r.top, 0);
+  function visiblePost(els, feedSelector) {
+    let best, maxHeight = 0;
+    for (const el of els) {
+      if (el.closest(excluded) || (feedSelector && el.parentElement?.closest(feedSelector))) continue;
+      const r = el.getBoundingClientRect();
+      if (!r.width || r.right <= 0 || r.left >= innerWidth) continue;
+      const height = Math.min(r.bottom, innerHeight) - Math.max(r.top, 0);
+      if (height > maxHeight) { best = el; maxHeight = height; }
+    }
+    return best;
   }
-  function visiblePost(els) {
-    return Array.from(els).map(el => [el, inView(el)]).filter(([, area]) => area > 0)
-      .sort((a,b) => b[1] - a[1])[0]?.[0];
+  function ownsXNode(node, root) {
+    if (root.matches('article') && node.closest('article') !== root) return false;
+    const explicit = '[data-testid="quoteTweet"],[data-slot="embedded-tweet-frame"]';
+    const selector = explicit + ',div[role="link"]';
+    for (let card = node.closest(selector); card && card !== root && root.contains(card); card = card.parentElement?.closest(selector)) {
+      if (card.matches(explicit) || card.querySelector('time,[data-testid="User-Name"]')) return false;
+    }
+    return true;
   }
   function articleId(el) {
-    const link = el.querySelector('time')?.closest('a[href]');
-    return postId(url(link?.href)?.pathname);
+    for (const marker of el.querySelectorAll('time,a[data-base-ui-tooltip-trigger][href*="/status"]')) {
+      if (!ownsXNode(marker,el)) continue;
+      const link = url(marker.closest('a[href]')?.href);
+      const id = link && /^(?:(?:www|mobile)\.)?(?:x|twitter)\.com$/.test(link.host) && postId(link.pathname);
+      if (id) return id;
+    }
   }
   function xPhoto(img) {
     const u = url(img.currentSrc || img.src);
@@ -137,11 +154,7 @@ export function scanPage(suffixes = [], allowedFrames) {
     let root = article;
     if (xPageId && /\/(photo|video)\/\d+/.test(location.pathname)) root = document.querySelector('[role="dialog"]') || root;
     if (root) {
-      const own = node => {
-        const quote = node.closest('[data-testid="quoteTweet"],[data-slot="embedded-tweet-frame"],div[role="link"]');
-        return !(quote?.matches('[data-testid="quoteTweet"],[data-slot="embedded-tweet-frame"]') || quote?.querySelector('time,[data-testid="User-Name"]')) &&
-          (root !== article || node.closest('article') === article);
-      };
+      const own = node => ownsXNode(node,root);
       // The content script's log outlives the 250-entry timeline buffer on a long timeline.
       const loaded = globalThis.shizhenResourceLog?.names() || performance.getEntriesByType('resource').map(e => e.name);
       const resources = loaded.map(name => url(name)).filter(u => u?.hostname === 'video.twimg.com');
@@ -152,7 +165,8 @@ export function scanPage(suffixes = [], allowedFrames) {
       for (const v of root.querySelectorAll('video')) if (own(v)) xVideo(v, resources);
       collectLinks(root,own);
     }
-    return { pageUrl, title: (article?.querySelector('[data-testid="tweetText"]')?.textContent || document.title).trim(), items: [...items.values()], resources, xPostId,
+    return { pageUrl, sourceURL:xPostId ? 'https://x.com/i/web/status/' + xPostId : pageUrl, isFeed:!xPageId,
+      title: (article?.querySelector('[data-testid="tweetText"]')?.textContent || document.title).trim(), items: [...items.values()], resources, xPostId,
       hint: items.size && !root?.querySelector('video[src^="blob:"]') ? '' : '打开单条帖子；视频可先播放几秒，再重新识别。' };
   }
 
@@ -199,8 +213,13 @@ export function scanPage(suffixes = [], allowedFrames) {
       Array.from(posts).find(el => el.getAttribute('permalink')?.split('/comments/')[1]?.split('/')[0] === redditId);
   }
   const main = document.querySelector('main,[role="main"]') || document.body;
-  const article = isReddit ? redditRoot() : (document.querySelector('#post_1 .cooked') || visiblePost(main.querySelectorAll('article')) || main.querySelector('article'));
-  const root = article || (isReddit ? null : main);
+  const zhihuFeed = site === 'www.zhihu.com' && /^\/(?:$|(?:follow|hot|search|explore|topic|collection|people|org)(?:\/|$))/.test(location.pathname);
+  let feedSelector = tiebaFeed ? '.j_thread_list,.threadlist_li,#thread_list > li,.thread-item,.thread-card,.feed-item' :
+    zhihuFeed ? '.TopstoryItem,.List-item,.SearchResult-Card,.ExploreSpecialCard' : '';
+  if (feedSelector && !main.querySelector(feedSelector)) feedSelector = zhihuFeed ? '.ContentItem,article,[role="article"]' : 'article,[role="article"]';
+  const article = feedSelector ? visiblePost(main.querySelectorAll(feedSelector),feedSelector) : isReddit ? redditRoot() :
+    (document.querySelector('#post_1 .cooked') || visiblePost(main.querySelectorAll('article')) || main.querySelector('article'));
+  const root = article || (isReddit || feedSelector ? null : main);
   const mediaRoots = root ? [root] : [];
   if (isReddit && root) {
     for (const el of root.querySelectorAll('shreddit-player, shreddit-gallery-carousel, faceplate-carousel, reddit-video-player')) {
@@ -209,6 +228,7 @@ export function scanPage(suffixes = [], allowedFrames) {
   }
   const imgSrc = x => x?.currentSrc || x?.getAttribute('src');
   function belongs(node) {
+    if (feedSelector) return node.closest(feedSelector) === article;
     if (site === 'bsky.app' && /^\/profile\/[^/]+\/post\//.test(location.pathname)) {
       const selector = 'article,[data-testid^="postThreadItem-"],[data-testid^="feedItem-"],[data-testid*="quote" i]';
       const owner = node.closest(selector);
@@ -240,6 +260,7 @@ export function scanPage(suffixes = [], allowedFrames) {
   }
   function genericImage(img) {
     if (img.closest(excluded + ',[class*="avatar" i],[class*="emoji" i],[class~="icon" i],[class~="logo" i],shreddit-player,reddit-video-player,video')) return;
+    if (tiebaFeed && article?.matches('.thread-card') && !img.closest('.thread-image')) return;
     const shown = url(imgSrc(img));
     const hasMediaSlot = !!img.closest('[slot="post-media-container"],shreddit-gallery-carousel,figure,picture,.lightbox-wrapper');
     const original = url(img.closest('a[href]')?.href);
@@ -248,7 +269,7 @@ export function scanPage(suffixes = [], allowedFrames) {
       const decoded = url(original.searchParams.get('url'));
       if (decoded?.hostname === 'i.redd.it') full = decoded;
     }
-    full ||= url(img.getAttribute('data-original') || img.getAttribute('data-fullres-src') || bestSrcset(img) || img.dataset.src) || shown;
+    full ||= url(img.getAttribute('data-original') || img.getAttribute('data-fullres-src') || img.getAttribute('data-actualsrc') || bestSrcset(img) || img.dataset.src) || shown;
     if (!full || /\/(?:avatars?|profile_images|emojis?|icons?|logos?)\//i.test(full.pathname)) return;
     if (isReddit && full.hostname === 'preview.redd.it') {
       const name = full.pathname.match(/(?:^\/|-v0-)([a-z\d]{10,15}\.(?:jpe?g|png|gif|webp))$/i)?.[1];
@@ -262,7 +283,7 @@ export function scanPage(suffixes = [], allowedFrames) {
       (Math.min(width,height) >= 48 || (Math.min(width,height) >= 16 && Boolean(img.alt.trim())));
     if (!hasMediaSlot && !explicit && width && height && (width < 80 || height < 64)) return;
     if (!article && !hasMediaSlot && !explicit && (!width || !height || width < 180 || height < 100)) return;
-    add('image', full.href, { format: imageFormats.has(encoded) ? encoded : 'image', label:img.alt, thumbnail:shown?.href });
+    add('image', full.href, { format: imageFormats.has(encoded) ? encoded : 'image', label:img.alt, thumbnail:shown?.href || full.href });
   }
   function backgroundImage(el) {
     if (!belongs(el) || el.closest(excluded + ',button,[role="button"],[class~="logo" i],[class~="icon" i]') ||
@@ -357,7 +378,7 @@ export function scanPage(suffixes = [], allowedFrames) {
     for (const el of container.querySelectorAll('[role="img"],figure,[style*="background" i]')) backgroundImage(el);
     collectLinks(container, belongs);
   }
-  if (!items.size && (!isReddit || redditId)) {
+  if (!items.size && !feedSelector && (!isReddit || redditId)) {
     for (const key of ['og:video:secure_url','og:video:url','og:video','og:image:secure_url','og:image']) {
       const u = url(document.querySelector('meta[property="' + key + '"]')?.content);
       if (!u) continue;
@@ -369,8 +390,25 @@ export function scanPage(suffixes = [], allowedFrames) {
   }
   const redditPostId = isReddit && [article?.id,article?.getAttribute('post-id'),article?.dataset.fullname]
     .map(value => value?.match(/^t3_([a-z0-9]+)$/i)?.[1]).find(Boolean);
-  const sourceURL = redditPostId ? location.origin + '/comments/' + redditPostId : pageUrl;
-  return { pageUrl, sourceURL, contentType:document.contentType, title:(article?.getAttribute('post-title') || document.title).trim(), items:[...items.values()], resources,
+  let sourceURL = redditPostId ? location.origin + '/comments/' + redditPostId : pageUrl;
+  let title = article?.getAttribute('post-title') || document.title;
+  if (feedSelector && article) {
+    const heading = article.querySelector(tiebaFeed ? '.thread-title,.j_th_tit,.threadlist_title a,h2 a,h3 a' : '.ContentItem-title,.ExploreSpecialCard-title,h2,h3');
+    if (heading && belongs(heading)) title = heading.textContent.trim() || title;
+    const candidates = article.querySelectorAll(tiebaFeed ? '.thread-content-link[href],.j_th_tit[href],.threadlist_title a[href],h2 a[href],h3 a[href]' :
+      'meta[itemprop="url"][content],.ContentItem-title a[href],.ExploreSpecialCard-title[href],h2 a[href],h3 a[href],a[itemprop="url"][href]');
+    for (const el of candidates) {
+      if (!belongs(el) || el.closest(excluded)) continue;
+      const link = url(el.href || el.content);
+      if (link && (tiebaFeed ? link.origin === location.origin && /^\/p\/\d+\/?$/.test(link.pathname) :
+          (link.origin === 'https://www.zhihu.com' && /^\/(?:question\/\d+\/answer|answer|pin|zvideo|special)\/\d+\/?$/.test(link.pathname)) ||
+          (link.origin === 'https://zhuanlan.zhihu.com' && /^\/p\/\d+\/?$/.test(link.pathname)))) {
+        sourceURL = link.origin + link.pathname;
+        break;
+      }
+    }
+  }
+  return { pageUrl, sourceURL, isFeed:Boolean(feedSelector), contentType:document.contentType, title:title.trim(), items:[...items.values()], resources,
     frameURLs,
     hint:items.size ? '' : '打开帖子详情并展开图片或播放视频，然后重新识别。' };
 }

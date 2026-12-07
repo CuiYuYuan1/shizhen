@@ -11,6 +11,14 @@ function optionalURL(value) {
   try { return mediaURL(value); } catch { return null; }
 }
 
+function cardSource(page, post) {
+  if (post?.origin === page.origin) return post.href;
+  if (page.origin === 'https://www.zhihu.com' && post?.origin === 'https://zhuanlan.zhihu.com' && /^\/p\/\d{1,22}\/?$/.test(post.pathname)) {
+    return post.origin + post.pathname;
+  }
+  return page.href;
+}
+
 function xKey(url) {
   if (!url || !['pbs.twimg.com', 'video.twimg.com'].includes(url.host)) return '';
   const match = url.pathname.match(/^\/(ext_tw_video|amplify_video|tweet_video)(?:_thumb)?\/([\w-]+)(?:\/|\.|$)/);
@@ -37,7 +45,7 @@ export async function resolveInlineMedia(target, senderURL, documentTarget) {
   if (page.origin !== mediaURL(senderURL).origin) throw new Error('页面来源已切换，请再点一次当前资源。');
   const source = mediaURL(target.src);
   const post = optionalURL(target.postURL);
-  const sourceURL = post?.origin === page.origin ? post.href : page.href;
+  const sourceURL = cardSource(page,post);
   if (target.attachment || ['document','audio','archive','file'].includes(target.kind)) {
     let item = resourceFromLink(source.href,{name:target.name, mime:target.mime, label:target.label, download:target.download === true});
     if (!item && target.kind === 'audio' && target.audioPlayer === true && target.format === '') {
@@ -71,7 +79,7 @@ export async function resolveInlineVideo(target, senderURL, documentTarget) {
   const direct = optionalURL(normalizeBaiduVideoURL(target.src,page.href));
   const title = typeof target.title === 'string' ? target.title.slice(0, 200) : '';
   const linked = optionalURL(target.postURL);
-  const result = (item, name, sourceURL = linked?.origin === page.origin ? linked.href : page.href) => ({item:normalizedItem(item), title:name || title || '帖子媒体', sourceURL});
+  const result = (item, name, sourceURL = cardSource(page,linked)) => ({item:normalizedItem(item), title:name || title || '帖子媒体', sourceURL});
   const watch = await watchResources(page,documentTarget,target);
   if (watch) {
     if (watch.selection) return result(watch.selection,watch.title);

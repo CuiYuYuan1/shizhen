@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import {resolveInlineMedia} from '../extension/inline-source.js';
 
 const require = createRequire(import.meta.url);
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
@@ -13,7 +14,7 @@ try {
   const page = await browser.newPage();
   let body;
   await page.route('**/*', r => r.request().isNavigationRequest()
-    ? r.fulfill({contentType:'text/html', body}) : r.abort());
+    ? r.fulfill({contentType:'text/html; charset=utf-8', body}) : r.abort());
   async function load(markup) {
     body = markup;
     await page.goto('https://x.com/home');
@@ -33,6 +34,51 @@ try {
   assert.equal(result.quoted,false);
   assert.equal(result.postURL,'https://x.com' + outer);
   assert.equal(result.onlyVideo,true);
+
+  // Plain list items on these feeds have no article/main ancestor. Their title links own the media.
+  await page.route('**/feed-test.svg.png',route=>route.fulfill({
+    contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="red"/></svg>'
+  }));
+  for (const [feed,card,link] of [
+    ['https://tieba.baidu.com/f?kw=test','j_thread_list','https://tieba.baidu.com/p/12345678'],
+    ['https://www.zhihu.com/','TopstoryItem','https://www.zhihu.com/question/123/answer/456'],
+    ['https://www.zhihu.com/follow','TopstoryItem','https://zhuanlan.zhihu.com/p/789']
+  ]) {
+    const image = '<img src="/feed-test.svg.png">';
+    body = '<ul><li class="' + card + '"><h2 class="ContentItem-title"><a class="j_th_tit" href="' + link +
+      '">当前帖子</a></h2>' + image + '<video src="https://cdn.example.test/clip.mp4"></video></li></ul><aside>' + image + '</aside>';
+    await page.goto(feed);
+    await page.addScriptTag({path:file});
+    await page.locator('li img').evaluate(img=>img.decode());
+    const picture = await page.locator('li img').evaluate(img=>shizhenInlineTarget(img));
+    assert.ok(picture, 'recognize feed image on ' + feed);
+    assert.equal(picture.postURL,link);
+    const video = await page.locator('li video').evaluate(el=>shizhenInlineTarget(el));
+    assert.equal(video.postURL,link);
+    for (const item of [picture,video]) {
+      assert.equal((await resolveInlineMedia(item,feed)).sourceURL,link);
+      assert.equal((await resolveInlineMedia({...item,postURL:'https://example.test/p/999'},feed)).sourceURL,feed);
+    }
+    assert.equal(await page.locator('aside img').evaluate(img=>shizhenInlineTarget(img)),null);
+  }
+
+  body = '<div class="thread-card virtual-list-item"><div class="thread-card-wrapper"><a class="thread-content-link" href="/p/11256534842?fr=frs">'+
+    '<div class="thread-title"><span class="tb-richtext">山间风景.pdf</span></div><div class="thread-image"><img width="220" height="222" '+
+    'src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==" data-src="/feed-test.svg.png"></div></a></div></div>';
+  await page.goto('https://tieba.baidu.com/f?kw=test');
+  await page.addScriptTag({path:file});
+  await page.locator('img').evaluate(img=>img.decode());
+  const threadImage=await page.locator('.thread-image img').evaluate(img=>shizhenInlineTarget(img));
+  assert.equal(threadImage.src,'https://tieba.baidu.com/feed-test.svg.png');
+  assert.equal(threadImage.postURL,'https://tieba.baidu.com/p/11256534842');
+  assert.equal(threadImage.title,'山间风景.pdf');
+
+  body = '<div class="ExploreSpecialCard"><a class="ExploreSpecialCard-banner" href="/special/42"><img src="/feed-test.svg.png"></a>'+
+    '<a class="ExploreSpecialCard-title" href="/special/42">专题甲</a><a href="/question/99">相关问题</a></div>';
+  await page.goto('https://www.zhihu.com/explore');
+  await page.addScriptTag({path:file});
+  await page.locator('img').evaluate(img=>img.decode());
+  assert.equal(await page.locator('img').evaluate(img=>shizhenInlineTarget(img)?.postURL),'https://www.zhihu.com/special/42');
 
   const overlayLink = path => '<a aria-hidden="true" tabindex="-1" href="' + path + '"></a>';
   await load('<div role="link" data-href="' + outer + '">' + overlayLink(outer) + '<article><video id="parent"></video>' +
