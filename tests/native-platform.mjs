@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
+import {spawn,spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {once} from 'node:events';
 import {mkdtemp,rm,writeFile} from 'node:fs/promises';
@@ -79,11 +79,21 @@ test('macOS 安装命令写入临时主目录，生成的启动文件能启动�
   const installer = fileURLToPath(new URL('../scripts/install-native.mjs',import.meta.url));
   const env = {...process.env, HOME:home};
   const id = 'e'.repeat(32);
+  const diagnose = target => spawnSync(process.execPath,[installer,'--chatgpt','--check','--extension-id',target],{env, encoding:'utf8'});
+  assert.equal(diagnose(id).status, 1);
   const install = spawn(process.execPath,[installer,'--chatgpt','--extension-id',id],{env});
   let output = '';
   install.stdout.on('data',chunk => { output += chunk; });
   assert.equal((await once(install,'close'))[0],0);
   assert.match(output,new RegExp('允许的扩展 ID：'+id));
+  const checked = diagnose(id);
+  assert.equal(checked.status, 0, checked.stderr);
+  assert.match(checked.stdout, /已核对 com\.shizhen\.chatgpt/);
+  assert.equal(diagnose('f'.repeat(32)).status, 1);
+  assert.equal(diagnose(id).status, 0, 'checking a different ID must not update the registration');
+  const wrongRemoval = spawnSync(process.execPath,[installer,'--chatgpt','--uninstall','--extension-id','f'.repeat(32)],{env});
+  assert.equal(wrongRemoval.status, 1);
+  assert.equal(diagnose(id).status, 0);
   const manifest = join(home,'Library','Application Support','Google','Chrome','NativeMessagingHosts','com.shizhen.chatgpt.json');
   const {path:launcher,allowed_origins:origins} = JSON.parse(await (await import('node:fs/promises')).readFile(manifest,'utf8'));
   assert.deepEqual(origins,['chrome-extension://'+id+'/']);

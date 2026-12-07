@@ -1,7 +1,7 @@
 // Chrome keeps only the first 250 resource timing entries of a document. Players request their
 // media much later on busy pages, so this content script records the media hosts the readers need.
 (() => {
-  if (globalThis.shizhenResourceLog?.version === 1) return;
+  if (globalThis.shizhenLinks?.storeExcluded?.(location.href) || globalThis.shizhenResourceLog?.version === 1) return;
   const media = /(^|\.)(?:bilivideo\.(?:com|cn|net)|video\.twimg\.com)$/i;
   const limit = 2000;
   const recorded = new Map();

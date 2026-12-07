@@ -29,7 +29,7 @@ https://raw.githubusercontent.com/CuiYuYuan1/shizhen/main/tests/fixtures/manual.
 | 保存视频给本机播放器 | 在支持的来源选择完整视频。对于支持的 B 站投稿，拾帧可以把分开的画面和音轨合成一个 MP4；实际格式取决于来源和 Chrome 的编解码能力。 |
 | 根据参考素材写创作提示词 | 选择「做同款」，先预览图片或视频分镜，再选择渠道开始分析，最后复制提示词。[图片与视频示例](docs/examples/README.md) |
 
-普通下载只需浏览器。AI 分析由你启动，所选供应商会收到此次使用的素材。网页版 ChatGPT 登录、从最近保存读取磁盘原件等操作需要本机连接器。[权限与隐私](PRIVACY.md) · [本机连接器与使用手册](docs/guide.zh-CN.md)
+普通下载只需浏览器。AI 分析由你启动，所选供应商会收到此次使用的素材。网页版 ChatGPT 登录、从最近保存读取磁盘原件等操作需要本机连接器。[权限与隐私](PRIVACY.md) · [安装和检查连接器](docs/native-connector.md) · [使用手册](docs/guide.zh-CN.md)
 
 **参与试用**　用上面的公开 PDF 或一张有权保存的图片试一次。成功或卡住都可以告诉我们。请带上 Chrome 版本、你点的入口和实际结果，公开反馈中不要放带签名的下载地址。[写一条试用反馈](https://github.com/CuiYuYuan1/shizhen/issues/new?template=trial.yml)
 

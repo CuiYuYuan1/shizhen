@@ -44,7 +44,7 @@ Install Node.js 24 or later and put the project source in a folder you intend to
 node scripts/install-native.mjs --extension-dir "/path/to/unpacked/extension"
 ```
 
-On Windows, use a Windows path in PowerShell. Check the printed extension ID against the ID shown in `chrome://extensions`. Rerun the installer after moving the project or Node. To uninstall, use `node scripts/install-native.mjs --uninstall`. [Connector options and troubleshooting](docs/guide.zh-CN.md)
+On Windows, use a Windows path in PowerShell. Check the printed extension ID against the ID shown in `chrome://extensions`. Rerun the installer after moving the project or Node. To uninstall, use `node scripts/install-native.mjs --uninstall`. [Connector installation, diagnostics and troubleshooting](docs/native-connector.en.md)
 
 ## Updates and feedback
 
