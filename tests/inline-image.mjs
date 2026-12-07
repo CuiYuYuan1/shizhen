@@ -7,7 +7,7 @@ import { resolveInlineMedia } from '../extension/inline-source.js';
 const {chromium} = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const browser = await chromium.launch({headless:true,executablePath:process.env.CHROME_BIN || undefined});
 const png = execFileSync('ffmpeg',['-nostdin','-v','error','-f','lavfi','-i','color=s=240x160','-frames:v','1','-f','image2pipe','-vcodec','png','-']);
-const scripts = ['site-rules.js','inline-target.js','inline.js'].map(name=>fileURLToPath(new URL('../extension/'+name,import.meta.url)));
+const scripts = ['site-rules.js','link-formats.js','inline-target.js','inline.js'].map(name=>fileURLToPath(new URL('../extension/'+name,import.meta.url)));
 try {
   const page = await browser.newPage({viewport:{width:1024,height:720}});
   let body;
@@ -47,6 +47,15 @@ try {
   await buttons.nth(1).waitFor();
   assert.equal(await buttons.count(),2);
   const second = page.locator('#tile2').getByRole('button',{name:'下载这张图片'});
+  const hint = button => button.evaluate(el=>getComputedStyle(el,'::after').content);
+  await second.hover();
+  assert.equal(await second.getAttribute('aria-description'),'原图 · 尺寸未知');
+  assert.match(await hint(second),/原图 · 尺寸未知/);
+  await page.mouse.move(0,0);
+  await page.keyboard.press('Tab');
+  await second.focus();
+  assert.equal(await second.evaluate(el=>el.matches(':focus-visible')),true);
+  assert.match(await hint(second),/原图 · 尺寸未知/);
   const photo = await page.locator('#photo2').boundingBox(), button = await second.boundingBox();
   assert.ok(button.x >= photo.x && Math.abs(button.x + button.width - (photo.x + photo.width)) <= 8);
   assert.ok(button.y >= photo.y && button.y < photo.y+10);
@@ -71,6 +80,8 @@ try {
   await page.evaluate(()=>window.finishDownload({type:'inline-result',requestId:window.sent[0].requestId,ok:true},{id:'test-extension'}));
   assert.equal(await page.getByRole('button',{name:'已保存'}).count(),0);
   await second.waitFor();
+  await page.locator('#photo2').evaluate((el,url)=>{el.src=url;return el.decode()},pbs+'replacement.png?name=orig');
+  await page.locator('#tile2 button[aria-description="原图 · 240 × 160 像素"]').waitFor();
 
   const forum = 'https://forum.example/post';
   await open(forum,'<article><figure id="full"><a href="/photos/orig.tiff"><picture>'+
@@ -78,15 +89,25 @@ try {
     '<figure><img id="lazy" src="/photos/preview.png" data-original="/photos/orig.heic"></figure>'+
     '<figure><picture><source media="(min-width:3000px)" srcset="/unused.png 1x, /unused-big.png 2x">'+
     '<source srcset="/photos/small.png 1x, /photos/big.png 2x"><img id="responsive" src="/photos/default.png"></picture></figure>'+
+    '<figure id="direct"><img src="/photos/direct.png"></figure>'+
+    '<figure id="density"><img srcset="/photos/density.png 2x"></figure>'+
     '<nav>'+ img('icon','/photos/nav.png')+'</nav><aside>'+img('ad','/photos/ad.png')+'</aside></article>');
-  await buttons.nth(2).waitFor();
-  assert.equal(await buttons.count(),3);
+  await buttons.nth(4).waitFor();
+  assert.equal(await buttons.count(),5);
   const raw = await page.locator('#linked,#lazy,#responsive').evaluateAll(els=>els.map(el=>window.shizhenInlineTarget(el)));
   assert.deepEqual(raw.map(t=>new URL(t.src).pathname),['/photos/orig.tiff','/photos/orig.heic','/photos/big.png']);
+  assert.deepEqual(raw.map(t=>[t.sourceQuality,t.width,t.height]),[
+    ['candidate',undefined,undefined],['original',undefined,undefined],['candidate',undefined,undefined]
+  ]);
+  assert.equal(await page.locator('#direct').getByRole('button',{name:'下载这张图片'}).getAttribute('aria-description'),'240 × 160 像素');
+  assert.equal(await page.locator('#density').getByRole('button',{name:'下载这张图片'}).getAttribute('aria-description'),'尺寸未知');
   await page.locator('#full').getByRole('button',{name:'下载这张图片'}).press('Enter');
   assert.equal(page.url(),forum);
   assert.equal((await resolveInlineMedia((await page.evaluate(()=>window.sent[0])).target,forum)).item.url,'https://forum.example/photos/orig.tiff');
-  scripts.unshift(fileURLToPath(new URL('../extension/link-formats.js',import.meta.url)));
+  const clip=execFileSync('ffmpeg',['-nostdin','-v','error','-f','lavfi','-i','color=s=320x180:d=0.2','-c:v','libvpx','-f','webm','pipe:1']);
+  await page.route('**/clip.webm',route=>route.fulfill({contentType:'video/webm',body:clip}));
+  await open(forum,'<figure><video preload="auto" src="/clip.webm"></video></figure>');
+  assert.match(await page.getByRole('button',{name:'下载这个视频'}).getAttribute('aria-description'),/当前播放 .*320 × 180 像素；下载分辨率未知/);
   await open(forum,'<div id="lightbox"><a href="/photos/full.png"><img src="/photos/preview.png"></a></div>');
   const lightbox = page.locator('#lightbox');
   const actions = lightbox.getByRole('button',{name:'下载这张图片',exact:true});

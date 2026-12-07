@@ -111,9 +111,35 @@
     return {...spec, url:url.href, label:String(label || sourceName || kindLabels[spec.kind]).slice(0,160), sourceName};
   }
 
+  const videoSizes = new Map([
+    ['640x360','360p'], ['854x480','480p'], ['1280x720','720p'], ['1920x1080','1080p'],
+    ['2560x1440','1440p'], ['3840x2160','4K'], ['7680x4320','8K']
+  ]);
+
+  function pixelDimension(n) {
+    return Number.isInteger(n) && n > 0 && n <= 65536 ? n : undefined;
+  }
+
+  function mediaQualityLabel({kind, width, height, sourceQuality}) {
+    if (kind !== 'image' && kind !== 'video') return '';
+    const parts = [];
+    if (kind === 'image' && sourceQuality === 'original') parts.push('原图');
+    if (kind === 'image' && sourceQuality === 'candidate') parts.push('网页版本');
+    if (pixelDimension(width) && pixelDimension(height)) {
+      if (kind === 'video') {
+        const tier = videoSizes.get(Math.max(width,height) + 'x' + Math.min(width,height));
+        if (tier) parts.push(tier);
+      }
+      parts.push(width + ' × ' + height + ' 像素');
+    } else {
+      parts.push(kind === 'image' ? '尺寸未知' : '分辨率未知');
+    }
+    return parts.join(' · ');
+  }
+
   function canRemix(item) {
     return ['image','video','audio'].includes(item?.kind) ||
       (item?.kind === 'document' && ['pdf','doc','docx','xls','xlsx'].includes(item.format));
   }
-  globalThis.shizhenLinks = Object.freeze({mediaURL,resourceFromLink,resourceSuffixes,fileFormats,kindLabels,dispositionFilename,canRemix,safeFileExtension,webpageType});
+  globalThis.shizhenLinks = Object.freeze({mediaURL,resourceFromLink,resourceSuffixes,fileFormats,kindLabels,dispositionFilename,canRemix,safeFileExtension,webpageType,pixelDimension,mediaQualityLabel});
 })();

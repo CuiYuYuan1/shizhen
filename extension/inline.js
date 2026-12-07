@@ -50,14 +50,21 @@
     button:focus-visible { outline: 2px solid white; outline-offset: 2px; }
     button[aria-disabled="true"] { cursor: default; }
     svg { width: 16px; height: 16px; flex: none; }
-    [role=status] { display: block; position: absolute; right: 0; top: calc(100% + 4px);
+    [role=status], button[aria-description]:is(:hover,:focus-visible)::after { display: block; position: absolute; right: 0; top: calc(100% + 4px);
       width: max-content; max-width: min(210px, 70vw); padding: 5px 8px; border-radius: 5px;
       background: #171b21f5; color: white; font: 12px/1.45 -apple-system, BlinkMacSystemFont, sans-serif;
-      overflow-wrap: anywhere; }
+      overflow-wrap: anywhere; white-space: normal; }
+    button[aria-description]:is(:hover,:focus-visible)::after { content: attr(aria-description); pointer-events: none; }
     [role=status]:empty { display: none; }
   `);
 
   const pinnedLabels = ['保存中…','正在取消…','重试下载','授权并重试','在下载页授权'];
+  function describe(record) {
+    const label = record.button.ariaLabel;
+    record.button.ariaDescription = label === record.actionLabel && record.quality || null;
+    record.button.title = label === '显示文件' ? '在文件夹中显示已保存的文件' :
+      record.detail.textContent || (record.button.ariaDescription ? '' : label);
+  }
   function state(record, label, detail = '') {
     const saving = label === '保存中…';
     record.label.textContent = label === record.actionLabel ? '下载' : label;
@@ -68,13 +75,13 @@
     else if (label === record.actionLabel) record.pinUntil = 0;
     record.button.setAttribute('aria-label', label);
     record.button.setAttribute('aria-disabled', String(saving || label === '正在取消…' || label === '已保存'));
-    record.button.title = label === '显示文件' ? '在文件夹中显示已保存的文件' : (detail || label);
     // While a file is saving, the second button stops it instead of saving another copy.
     record.again.hidden = !saving && !['显示文件','已保存'].includes(label);
     record.again.textContent = saving ? '取消' : '重新下载';
     record.again.title = saving ? '取消保存' : '重新下载';
     record.path.setAttribute('d', label === '显示文件' ? 'M3 6h6l2 3h10v11H3z' : 'M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4');
     record.detail.textContent = detail;
+    describe(record);
     reveal(record);
   }
 
@@ -417,6 +424,19 @@
     if (record.target && !stillOnMedia(record, target)) {
       reset(record);
     }
+    const qualityLabel = globalThis.shizhenLinks?.mediaQualityLabel;
+    if (qualityLabel) {
+      let quality = qualityLabel(target || {kind});
+      if (isVideo && media.videoWidth && media.videoHeight && !target?.width) {
+        // Platform adapters may pick a different rendition from the one playing in the page.
+        const playback = qualityLabel({kind:'video',width:media.videoWidth,height:media.videoHeight});
+        quality = '当前播放 ' + playback + '；下载' + quality;
+      }
+      if (quality !== record.quality) {
+        record.quality = quality;
+        describe(record);
+      }
+    }
     if (adjacent) {
       const anchor = media.closest('a[href],button') || media;
       adjacentAnchors.set(record.host, anchor);
@@ -546,7 +566,7 @@
   function observe(root) {
     if (roots.has(root) || !live()) return;
     roots.add(root);
-    for (const type of ['load','loadeddata','canplay','loadstart','emptied','error','encrypted']) {
+    for (const type of ['load','loadeddata','canplay','resize','loadstart','emptied','error','encrypted']) {
       root.addEventListener(type, event => {
         if (isMedia(event.target)) place(event.target);
       }, {capture:true,signal:scope});

@@ -21,7 +21,7 @@ export async function blueskyMedia(pageURL) {
       items = [{kind: 'video', url: embed.playlist, thumbnail: embed.thumbnail, format: 'hls', label: '帖子视频'}];
     } else if (embed?.$type === 'app.bsky.embed.images#view' && Array.isArray(embed.images)) {
       items = embed.images.map((image, i) => ({kind: 'image', url: image.fullsize, thumbnail: image.thumb,
-        format: '', label: '图片 ' + (i + 1)}));
+        format: '', sourceQuality:'candidate', label: '图片 ' + (i + 1)}));
     }
     return items.length ? {items, title: String(post.record?.text || post.author.handle).slice(0, 120)} : null;
   } catch { return null; } // The rendered page remains available if the public service is offline.

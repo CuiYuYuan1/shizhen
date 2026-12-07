@@ -1,7 +1,7 @@
 import {ensureInlineButtons} from './inline-sites.js';
 import { scanActiveTab, scanPostLink } from './actions.js';
 import {followFeed} from './feed-watch.js';
-import { canRemix, permissionPattern, resourceFromLink } from './shared.js';
+import { canRemix, mediaQualityLabel, permissionPattern, resourceFromLink } from './shared.js';
 import { assetKey, savedDownloads, recordStore, listRecent, clearRecent, forgetRecent, revealRecent, privateWindow } from './history.js';
 import {openRemix} from './remix-launch.js';
 import {publishingEnabled, publishKind} from './publish-kinds.js';
@@ -88,15 +88,10 @@ function paragraph(className, text) {
 
 function details(item) {
   const parts = [kinds[item.kind]];
-  const url = publicURL(item.url);
-  if (url?.hostname === 'pbs.twimg.com' && (url.searchParams.get('name') === 'orig' || url.pathname.endsWith(':orig'))) {
-    parts.push('原图');
-  }
   const format = String(item.format || '').toUpperCase();
   if (format && format !== 'IMAGE') parts.push(format === 'HLS' ? 'HLS → MP4' : format);
-  if (Number.isFinite(item.width) && item.width > 0 && Number.isFinite(item.height) && item.height > 0) {
-    parts.push(item.width + '\u00a0×\u00a0' + item.height);
-  }
+  const quality = mediaQualityLabel(item);
+  if (quality) parts.push(quality);
   return parts.join(' · ');
 }
 
@@ -124,6 +119,7 @@ function itemRow(item, title, index, sourceURL, key) {
   thumb.className = 'thumb ' + item.kind;
   thumb.setAttribute('aria-hidden', 'true');
   if (['audio','document','archive','file'].includes(item.kind)) thumb.textContent = item.format.toUpperCase();
+  const meta = paragraph('meta', details(item));
   const preview = publicURL(item.thumbnail);
   if (preview) {
     const img = document.createElement('img');
@@ -132,6 +128,11 @@ function itemRow(item, title, index, sourceURL, key) {
     img.decoding = 'async';
     img.referrerPolicy = 'no-referrer';
     img.addEventListener('error', () => img.remove(), { once: true });
+    if (item.kind === 'image' && preview.href === item.url && !(item.width && item.height)) {
+      img.addEventListener('load', () => {
+        meta.textContent = details({...item, width:img.naturalWidth, height:img.naturalHeight});
+      }, {once:true});
+    }
     img.src = preview.href;
     thumb.append(img);
   }
@@ -142,7 +143,7 @@ function itemRow(item, title, index, sourceURL, key) {
   const error = paragraph('row-error', '');
   error.hidden = true;
   error.setAttribute('role', 'alert');
-  info.append(name, paragraph('meta', details(item)), error);
+  info.append(name, meta, error);
 
   const button = document.createElement('button');
   button.type = 'button';

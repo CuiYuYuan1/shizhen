@@ -103,6 +103,39 @@ try {
   assert.deepEqual(reddit.items.map(x=>x.url),['https://v.redd.it/testvideo/HLSPlaylist.m3u8']);
   const generic = await scan('https://forum.test/posts/1','<article><img width="220" height="180" alt="cat" src="/small.jpg" srcset="/small.jpg 220w, /large.jpg 1200w"><video src="blob:https://forum.test/s"></video><video><source type="video/mp4" src="/demo.mp4"></video><aside><img width="500" height="400" src="/ad.jpg"></aside></article>');
   assert.deepEqual(generic.items.map(x=>x.url).sort(),['https://forum.test/demo.mp4','https://forum.test/large.jpg']);
+  const png = await page.evaluate(() => {
+    const canvas=document.createElement('canvas'); canvas.width=384; canvas.height=192;
+    return canvas.toDataURL('image/png').split(',')[1];
+  });
+  await page.route('https://forum.test/quality/*.png',route=>route.fulfill({contentType:'image/png',body:Buffer.from(png,'base64')}));
+  const quality=await scan('https://forum.test/gallery','<article>'+
+    '<img src="/quality/pixels.png" width="800" height="500">'+
+    '<img src="/quality/thumb.png" data-original="/quality/orig.png">'+
+    '<a href="/quality/linked.png"><img src="/quality/preview.png"></a>'+
+    '<img width="200" srcset="/quality/dense.png 2x">'+
+    '<img src="/quality/thumb.png" data-actualsrc="/quality/cdn.png">'+
+    '</article>');
+  const byName=name=>quality.items.find(i=>i.url.endsWith('/'+name+'.png'));
+  assert.deepEqual([byName('pixels').width,byName('pixels').height],[384,192]);
+  assert.equal(byName('orig').sourceQuality,'original');
+  assert.equal(byName('orig').width,undefined);
+  for(const name of ['cdn','linked']){
+    assert.equal(byName(name).sourceQuality,'candidate');
+    assert.equal(byName(name).width,undefined);
+  }
+  assert.equal(byName('dense').width,undefined);
+  assert.equal(post.items[0].sourceQuality,'original');
+  assert.equal(post.items[0].width,undefined);
+  assert.equal(post.items[1].width,undefined);
+  await scan('https://forum.test/streams','<article><video>'+
+    '<source src="/current.mp4" type="video/mp4"><source src="/other.mp4" type="video/mp4"></video></article>');
+  await page.evaluate(()=>{
+    const video=document.querySelector('video');
+    Object.defineProperties(video,{currentSrc:{value:location.origin+'/current.mp4'},readyState:{value:1},
+      videoWidth:{value:1280},videoHeight:{value:720}});
+  });
+  const tracks=(await page.evaluate(scanPage,resourceSuffixes)).items;
+  assert.deepEqual(tracks.map(i=>[i.width,i.height]),[[1280,720],[undefined,undefined]]);
   const embedded = await scan('https://forum.test/posts/9', '<article>' +
     '<div data-config="malformed" data-url="javascript:invalid"></div>' +
     `<div data-config='{"video":{"url":"media/main.m3u8","pic":"/cover.jpg"}}'><video></video></div>` +
@@ -179,6 +212,11 @@ try {
     {content_type:'video/mp4',url:'https://video.twimg.com/vid/1920x1080/best.mp4',bitrate:3000} ]}}]};
   const fetcher=async(req,options)=>{assert.equal(new URL(req).hostname,'cdn.syndication.twimg.com');assert.equal(options.credentials,'omit');return Response.json(payload);};
   assert.equal((await getXMedia('121',fetcher))[0].url,'https://video.twimg.com/vid/1920x1080/best.mp4');
+  const videoVariant=(await getXMedia('121',fetcher))[0];
+  assert.deepEqual([videoVariant.width,videoVariant.height],[1920,1080]);
+  const xPhoto=await getXMedia('121',async()=>Response.json({id_str:'121',mediaDetails:[{
+    type:'photo',media_url_https:'https://pbs.twimg.com/media/pic.jpg',original_info:{width:2048,height:1536}}]}));
+  assert.deepEqual([xPhoto[0].sourceQuality,xPhoto[0].width,xPhoto[0].height],['original',2048,1536]);
   assert.deepEqual(await getXMedia('122',fetcher),[]);
   console.log('Post-scoped X, Reddit, HTML5/srcset, Bilibili A/V, stale SPA and public metadata checks passed.');
 } finally { await browser.close(); }

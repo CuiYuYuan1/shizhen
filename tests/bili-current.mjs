@@ -17,6 +17,10 @@ test('B 站正在播放的分 P 只选同 CID 的完整音、画轨', () => {
   const current = {biliMain:true,src:video.currentSrc};
   assert.equal(run(current).item.url,visual);
   assert.equal(run(current).item.audioUrl,audio);
+  entries.push(url(manifest.cid,30080)); // A new quality can be buffered before it plays.
+  assert.equal(run(current).item.url,entries.at(-1));
+  assert.equal(run(current).item.width,undefined);
+  entries.pop();
   assert.equal(run({biliMain:true,src:'blob:recycled'}),null);
   manifest.p=1; assert.equal(run(),null); manifest.p=2;
   video.mediaKeys={}; assert.equal(run(),null); delete video.mediaKeys;

@@ -32,7 +32,7 @@ export function scanBiliCurrent(selection = null, loaded = null) {
     if (/^302/.test(m[2])) tracks.audio ??= u.href;
     else if (/^30[01]/.test(m[2])) tracks.video ??= u.href;
     if (tracks.audio && tracks.video) return {item:{kind:'video',format:'mp4',label:'投稿视频',
-      url:tracks.video,audioUrl:tracks.audio,width:video.videoWidth,height:video.videoHeight},
+      url:tracks.video,audioUrl:tracks.audio},
       title:document.title,sourceURL:page.origin + page.pathname + (manifest.p > 1 ? '?p=' + manifest.p : '')};
   }
   return null;

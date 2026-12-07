@@ -78,6 +78,7 @@ export function scanPage(suffixes = [], allowedFrames) {
     const type = options.format || format(u);
     if (!(kind === 'image' && type === 'image') && !(kind === 'image' ? imageFormats : videoFormats).has(type)) return;
     const item = { kind, url: u.href, format: type, label: String(options.label || (kind === 'video' ? '视频' : '图片')).slice(0, 100) };
+    if (options.sourceQuality) item.sourceQuality = options.sourceQuality;
     if (options.audioUrl) item.audioUrl = options.audioUrl;
     if (url(options.thumbnail)) item.thumbnail = url(options.thumbnail).href;
     if (options.width > 0 && options.height > 0) {
@@ -114,6 +115,12 @@ export function scanPage(suffixes = [], allowedFrames) {
       if (id) return id;
     }
   }
+  function decodedImageSize(img, href) {
+    // Responsive images can report density-corrected CSS pixels even for the same URL.
+    if (img.complete && img.currentSrc === href && !img.srcset && !img.closest('picture')?.querySelector('source[srcset]')) {
+      return {width:img.naturalWidth,height:img.naturalHeight};
+    }
+  }
   function xPhoto(img) {
     const u = url(img.currentSrc || img.src);
     if (!u || u.hostname !== 'pbs.twimg.com' || !u.pathname.startsWith('/media/')) return;
@@ -121,7 +128,8 @@ export function scanPage(suffixes = [], allowedFrames) {
     const preview = u.href;
     u.pathname = u.pathname.replace(/:(?:small|medium|large|orig|thumb|\d+x\d+)$/i, '');
     u.searchParams.set('name', 'orig');
-    add('image', u.href, { format: format(u) || 'jpeg', label: img.alt === 'Image' ? '图片' : img.alt, thumbnail: preview });
+    add('image', u.href, { format: format(u) || 'jpeg', label: img.alt === 'Image' ? '图片' : img.alt, thumbnail: preview,
+      sourceQuality:'original', ...decodedImageSize(img,u.href) });
   }
   function xKey(u) {
     const m = u?.pathname.match(/^\/(ext_tw_video|amplify_video|tweet_video)(?:_thumb)?\/([\w-]+)(?:\/|\.|$)/);
@@ -145,7 +153,10 @@ export function scanPage(suffixes = [], allowedFrames) {
     const pixels = u => Number(u.pathname.match(/\/(\d+)x\d+\//)?.[1] || 0);
     choices.sort((a,b) => b[1] - a[1] || pixels(b[0]) - pixels(a[0]));
     const best = choices[0]?.[0];
-    if (best) add('video', best.href, { label: '帖子视频', thumbnail: poster?.href });
+    if (best) {
+      const dimensions = format(best) === 'mp4' && best.pathname.match(/\/(\d+)x(\d+)\//);
+      add('video', best.href, {label:'帖子视频',thumbnail:poster?.href,width:Number(dimensions?.[1]),height:Number(dimensions?.[2])});
+    }
   }
   if (isX) {
     const articles = document.querySelectorAll('article[data-testid="tweet"], article[role="article"], article');
@@ -269,11 +280,19 @@ export function scanPage(suffixes = [], allowedFrames) {
       const decoded = url(original.searchParams.get('url'));
       if (decoded?.hostname === 'i.redd.it') full = decoded;
     }
-    full ||= url(img.getAttribute('data-original') || img.getAttribute('data-fullres-src') || img.getAttribute('data-actualsrc') || bestSrcset(img) || img.dataset.src) || shown;
+    const declared = url(img.dataset.original) || url(img.dataset.fullresSrc);
+    full ||= declared || url(img.dataset.actualsrc) || url(bestSrcset(img));
+    let sourceQuality;
+    if (full && full.href === declared?.href) sourceQuality = 'original';
+    else if (full && full.href !== shown?.href) sourceQuality = 'candidate';
+    full ||= url(img.dataset.src) || shown;
     if (!full || /\/(?:avatars?|profile_images|emojis?|icons?|logos?)\//i.test(full.pathname)) return;
     if (isReddit && full.hostname === 'preview.redd.it') {
       const name = full.pathname.match(/(?:^\/|-v0-)([a-z\d]{10,15}\.(?:jpe?g|png|gif|webp))$/i)?.[1];
-      if (name) full = new URL('https://i.redd.it/' + name);
+      if (name) {
+        full = new URL('https://i.redd.it/' + name);
+        sourceQuality = 'candidate';
+      }
     }
     const width = Math.max(img.naturalWidth, img.width, Number(img.getAttribute('width')) || 0);
     const height = Math.max(img.naturalHeight, img.height, Number(img.getAttribute('height')) || 0);
@@ -283,7 +302,8 @@ export function scanPage(suffixes = [], allowedFrames) {
       (Math.min(width,height) >= 48 || (Math.min(width,height) >= 16 && Boolean(img.alt.trim())));
     if (!hasMediaSlot && !explicit && width && height && (width < 80 || height < 64)) return;
     if (!article && !hasMediaSlot && !explicit && (!width || !height || width < 180 || height < 100)) return;
-    add('image', full.href, { format: imageFormats.has(encoded) ? encoded : 'image', label:img.alt, thumbnail:shown?.href || full.href });
+    add('image', full.href, { format: imageFormats.has(encoded) ? encoded : 'image', label:img.alt, thumbnail:shown?.href || full.href,
+      sourceQuality, ...decodedImageSize(img,full.href) });
   }
   function backgroundImage(el) {
     if (!belongs(el) || el.closest(excluded + ',button,[role="button"],[class~="logo" i],[class~="icon" i]') ||
@@ -313,7 +333,10 @@ export function scanPage(suffixes = [], allowedFrames) {
       for (const [src, mime] of sources) {
         const u = url(src);
         if (!u || (isReddit && redditVideo(u.href, el.poster))) continue;
-        add('video', u.href, { format:format(u, mime), label:el.title, thumbnail:el.poster });
+        const type = format(u, mime);
+        const playing = type !== 'hls' && el.readyState >= HTMLMediaElement.HAVE_METADATA && u.href === el.currentSrc;
+        add('video', u.href, {format:type,label:el.title,thumbnail:el.poster,
+          ...(playing && {width:el.videoWidth,height:el.videoHeight})});
       }
     }
     if (genericPlayerSite) {
@@ -432,7 +455,7 @@ function xMediaRecord(data) {
       photo.searchParams.set('name', 'orig');
       const ext = (photo.searchParams.get('format') || photo.pathname.split('.').pop() || '').toLowerCase();
       items.push({ mediaIndex:index+1, kind:'image', url:photo.href, format:['png','webp','gif','avif'].includes(ext) ? ext : 'jpeg',
-        label:String(media.ext_alt_text || '帖子图片').slice(0,100), thumbnail,
+        label:String(media.ext_alt_text || '帖子图片').slice(0,100), thumbnail, sourceQuality:'original',
         width:Number(media.original_info?.width) || undefined, height:Number(media.original_info?.height) || undefined });
     }
     if (!['animated_gif','video'].includes(media?.type)) continue;
@@ -447,7 +470,7 @@ function xMediaRecord(data) {
     });
     const best = variants.sort((a,b) => Number(b.type === 'mp4') - Number(a.type === 'mp4') || b.bitrate - a.bitrate)[0];
     if (!best) continue;
-    const dimensions = best.u.pathname.match(/\/(\d+)x(\d+)\//);
+    const dimensions = best.type === 'mp4' && best.u.pathname.match(/\/(\d+)x(\d+)\//);
     items.push({mediaIndex:index+1,kind:'video',url:best.u.href,format:best.type,label:media.type === 'animated_gif' ? '动态图片' : '帖子视频',thumbnail:photo?.href,
       width:dimensions ? Number(dimensions[1]) : undefined, height:dimensions ? Number(dimensions[2]) : undefined });
   }

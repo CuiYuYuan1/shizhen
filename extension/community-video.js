@@ -19,7 +19,7 @@ export async function noteImages(page,documentTarget,selection = null) {
     if (url.protocol !== 'https:' || url.username || url.password || url.port ||
         !/(^|\.)(xhscdn|rednotecdn)\.com$/.test(url.hostname)) continue;
     items.push(normalizedItem({kind:'image',format:'image',url:url.href,thumbnail:url.href,
-      label:item.label,width:item.width,height:item.height}));
+      label:item.label,width:item.width,height:item.height,sourceQuality:item.sourceQuality === 'candidate' ? 'candidate' : undefined}));
   }
   // The page address carries the xsec_token that 小红书 needs to reopen this note from 最近保存.
   return items.length ? {items,title:String(result.title || '').slice(0,200),sourceURL:page.href} : null;

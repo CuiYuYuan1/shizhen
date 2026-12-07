@@ -47,7 +47,7 @@
     const box = visualFor(el).getBoundingClientRect();
     if (!url || box.width < 72 || box.height < 56 || el.naturalWidth < 72 || el.naturalHeight < 56) return null;
     return {...common,kind:'image',src:url.href,format:'image',label:(heading + ' · 配图').slice(0,160),
-      thumbnail:url.href,width:el.naturalWidth,height:el.naturalHeight};
+      thumbnail:url.href,...(!el.srcset && !el.closest('picture')?.querySelector('source[srcset]') && {width:el.naturalWidth,height:el.naturalHeight})};
   }
 
   function scan() {

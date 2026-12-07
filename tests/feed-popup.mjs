@@ -38,7 +38,8 @@ try {
       const id=url.searchParams.get('id');
       calls.push(id);
       const answer=()=>res.writeHead(200,{'Content-Type':'application/json','Access-Control-Allow-Origin':'*'}).end(
-        JSON.stringify({id_str:id,mediaDetails:id===removedPhoto ? [] : [{type:'photo',media_url_https:'https://pbs.twimg.com/media/photo'+id+'.png'}]}));
+        JSON.stringify({id_str:id,mediaDetails:id===removedPhoto ? [] : [{type:'photo',media_url_https:'https://pbs.twimg.com/media/photo'+id+'.png',
+          ...(id==='2' && {original_info:{width:2048,height:1365}})}]}));
       if(id===delayId)releaseDelayed=answer; else answer();
     }else if(url.hostname==='pbs.twimg.com')res.writeHead(200,{'Content-Type':'image/png'}).end(png);
     else res.writeHead(200,{'Content-Type':'text/html'}).end(html);
@@ -67,7 +68,10 @@ try {
     await tab.waitForFunction(n=>document.querySelectorAll('article').length===n,n);
   }
   await open(); await card(1);
+  const metadata = () => read("document.querySelector('#items .meta').textContent");
+  assert.match(await metadata(), /原图 · 尺寸未知/, 'a 1px preview does not measure the selected original');
   await next(2); await card(2);
+  assert.match(await metadata(), /原图 · 2048 × 1365 像素/, 'use the size reported for the selected photo');
   await tab.evaluate(()=>{
     const unrelated=document.createElement('a');
     unrelated.href='/help';

@@ -1,8 +1,17 @@
 import assert from 'node:assert/strict';
 import {scanActiveTab, scanPostLink} from '../extension/actions.js';
-import {filename, mediaURL, normalizedItem, permissionPattern, resourceFilename, resourceFromLink} from '../extension/shared.js';
+import {filename, mediaURL, normalizedItem, mediaQualityLabel, permissionPattern, resourceFilename, resourceFromLink} from '../extension/shared.js';
 import {blueskyMedia} from '../extension/bluesky.js';
 import {communityVideo} from '../extension/community-video.js';
+
+const quality = fields => mediaQualityLabel(normalizedItem({kind:'image',format:'png',url:'https://example.org/image.png',...fields}));
+assert.equal(quality({sourceQuality:'candidate',width:300,height:200}),'网页版本 · 300 × 200 像素');
+assert.equal(quality({sourceQuality:'4K',width:Infinity,height:200}),'尺寸未知');
+assert.equal(quality({url:'https://pbs.twimg.com/media/a?format=png&name=orig'}),'原图 · 尺寸未知');
+assert.equal(quality({kind:'video',width:1080,height:1920,sourceQuality:'original'}),'1080p · 1080 × 1920 像素');
+assert.equal(quality({kind:'video',width:1920,height:800}),'1920 × 800 像素');
+assert.equal(quality({kind:'video',width:0,height:1080}),'分辨率未知');
+assert.equal(quality({kind:'audio',format:'mp3'}),'');
 
 const id='123456789123456789';
 const mediaDetails=[

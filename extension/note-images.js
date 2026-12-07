@@ -60,7 +60,7 @@ function readNoteImages(selection = null) {
     const image = slide.querySelector(photoSelector);
     const bg = slide.style.backgroundImage.match(/^url\(["']?(.+?)["']?\)$/i)?.[1];
     const url = imageURL(image?.currentSrc || image?.src) || imageURL(bg);
-    if (url) shown.set(i,{url,width:image?.naturalWidth,height:image?.naturalHeight});
+    if (url) shown.set(i,{url,image});
   }
   const note = globalThis.__INITIAL_STATE__?.note?.noteDetailMap?.[id]?.note;
   if (note && (note.noteId !== id || note.type !== 'normal')) return null;
@@ -88,8 +88,11 @@ function readNoteImages(selection = null) {
     }
     const item = {kind:'image',url,format:'image',label:label(i)};
     // The note also reports the original upload dimensions. Its web rendition can be smaller.
-    if (rendered?.url === url && rendered.width > 0 && rendered.height > 0) {
-      item.width = rendered.width; item.height = rendered.height;
+    const img = rendered?.image;
+    if (rendered && rendered.url !== url) item.sourceQuality = 'candidate';
+    if (img?.complete && img.currentSrc === url && img.naturalWidth > 0 && img.naturalHeight > 0 &&
+        !img.srcset && !img.closest('picture')?.querySelector('source[srcset]')) {
+      item.width = img.naturalWidth; item.height = img.naturalHeight;
     }
     items.push(item);
   }

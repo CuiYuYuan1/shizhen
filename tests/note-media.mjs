@@ -32,9 +32,11 @@ try {
       [id]:record(id,[{masterUrl:'https://example.xhscdn.com/preview.m4s',format:'mp4',width:4096,height:2048},
         {masterUrl:'https://cdn.other.example/bad.mp4',width:4096,height:2048},
         {masterUrl:'https://example.xhscdn.com/different-runtime.mp4',width:4096,height:2048,duration:60000},
-        {masterUrl:clip,width:128,height:96,duration:2000}])}}};
+        {masterUrl:clip,width:1920,height:1080,duration:2000}])}}};
   },{id,other,clip});
-  assert.equal((await page.evaluate(scanNoteMedia,target)).item.url,clip);
+  const {item} = await page.evaluate(scanNoteMedia,target);
+  assert.equal(item.url,clip);
+  assert.deepEqual([item.width,item.height],[1920,1080]);
   assert.equal((await page.evaluate(scanNoteMedia)).sourceURL,xhs);
   assert.equal(await page.evaluate(scanNoteMedia,{...target,pageURL:xhs.replace(id,other)}),null);
   assert.equal(await page.evaluate(scanNoteMedia,{...target,src:'blob:stale'}),null);
@@ -86,7 +88,17 @@ try {
         hd:{playUrl:source,duration:2,height:96,width:128}}}}}}}});
     document.head.append(tag);
   },{post,source});
-  assert.equal((await page.evaluate(scanNoteMedia,pageTarget)).item.url,source);
+  const {item:hd} = await page.evaluate(scanNoteMedia,pageTarget);
+  assert.equal(hd.url,source);
+  assert.deepEqual([hd.width,hd.height],[128,96]);
+  await page.locator('#js-initialData').evaluate((tag,post)=>{
+    const data=JSON.parse(tag.textContent);
+    data.initialState.entities.zvideos[post].video.playlist.hd.playUrl='https://vdn3.vzuu.com/master.m3u8';
+    tag.textContent=JSON.stringify(data);
+  },post);
+  const {item:hls} = await page.evaluate(scanNoteMedia,pageTarget);
+  assert.equal(hls.format,'hls');
+  assert.equal(hls.width,undefined);
   await page.locator('main').evaluate(async n=>{
     const v=document.createElement('video'); n.append(v);
     await new Promise(resolve=>{v.onloadeddata=resolve; v.src=n.querySelector('article video').src;});

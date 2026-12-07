@@ -11,7 +11,10 @@ const ids = ['1040g1a01234567890123456','1040g2a01234567890123457'];
 const files = ids.map(i=>'https://sns-webpic-qc.xhscdn.com/dated/'+i+'!web_default');
 const previews = ids.map(i=>'https://sns-webpic-qc.xhscdn.com/cache/'+i+'!web_preview');
 try {
-  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aQ4YAAAAASUVORK5CYII=','base64');
+  const png = Buffer.from(await page.evaluate(()=>{
+    const image=document.createElement('canvas'); image.width=160; image.height=100;
+    return image.toDataURL().split(',')[1];
+  }),'base64');
   await page.route('https://sns-webpic-qc.xhscdn.com/**',request=>request.fulfill({contentType:'image/png',body:png}));
   const slide = (i,active=false)=>'<div class="swiper-slide '+(active?'swiper-slide-active':'')+'" data-swiper-slide-index="'+i+
     '"><div class="note-slider-img"><img src="'+previews[i]+'"></div></div>';
@@ -25,6 +28,7 @@ try {
   },{id,files,previews});
   const items = await page.evaluate(()=>shizhenNoteImages.scan().items);
   assert.deepEqual(items.map(i=>[i.url,i.label]),files.map((u,i)=>[u,'笔记图片 '+(i+1)]));
+  assert.equal(items[0].sourceQuality,'candidate');
   assert(!items[0].width); // Uploaded dimensions differ from the public rendition.
   const first = await page.locator('.swiper-slide-active img').evaluate(el=>shizhenNoteImages.target(el));
   assert.equal(first.noteImageIndex,0);
@@ -76,7 +80,11 @@ try {
   });
   const single = page.locator('.note-slider img');
   assert.equal((await single.evaluate(el=>shizhenNoteImages.target(el))).noteImageIndex,0);
-  assert.equal((await page.evaluate(()=>shizhenNoteImages.scan())).items.length,1);
+  const [sameFile] = await page.evaluate(()=>shizhenNoteImages.scan().items);
+  assert.deepEqual([sameFile.width,sameFile.height],[160,100]);
+  await single.evaluate(async image=>{image.srcset=image.src+' 2x'; await image.decode();});
+  assert.deepEqual(await single.evaluate(image=>[image.naturalWidth,image.naturalHeight]),[80,50]);
+  assert.equal((await page.evaluate(()=>shizhenNoteImages.scan())).items[0].width,undefined);
   await page.locator('.swiper-slide').evaluate(s=>s.replaceWith(...s.children));
   assert.equal((await single.evaluate(el=>shizhenNoteImages.target(el))).noteImageIndex,0);
   await page.locator('.note-slider').evaluate(g=>g.append(g.firstElementChild.cloneNode(true)));

@@ -28,7 +28,7 @@ export function scanNoteMedia(target = null) {
       (target && target.src !== src)) return null;
 
   const cdn = xhs ? /(^|\.)(xhscdn|rednotecdn)\.com$/ : /(^|\.)(vzuu|zhimg)\.com$/;
-  function candidate(raw, format) {
+  function candidate(raw, format, width, height) {
     if (typeof raw !== 'string' || !URL.canParse(raw,location.href)) return null;
     const u = new URL(raw,location.href);
     // Notes advertise HTTP CDN links that the HTTPS website plays over TLS.
@@ -37,7 +37,14 @@ export function scanNoteMedia(target = null) {
     const suffix = u.pathname.match(/\.([a-z0-9]{1,6})$/i)?.[1]?.toLowerCase();
     const type = suffix || String(format || '').toLowerCase();
     if (!['mp4','m3u8','hls'].includes(type)) return null;
-    return {kind:'video',url:u.href,format:type === 'mp4' ? 'mp4' : 'hls',label:xhs ? '笔记视频' : '知乎视频'};
+    const item = {kind:'video',url:u.href,format:type === 'mp4' ? 'mp4' : 'hls',label:xhs ? '笔记视频' : '知乎视频'};
+    if (width === undefined && height === undefined && !player.srcObject && player.currentSrc === u.href) {
+      width = player.videoWidth; height = player.videoHeight;
+    }
+    if (type === 'mp4' && Number.isInteger(width) && width > 0 && Number.isInteger(height) && height > 0) {
+      item.width = width; item.height = height;
+    }
+    return item;
   }
   const direct = candidate(src);
   if (direct) return {item:direct,title:document.title,sourceURL};
@@ -80,7 +87,7 @@ export function scanNoteMedia(target = null) {
     const seconds = Number(v.duration);
     if (seconds > 0 && ![seconds, ...(xhs ? [seconds / 1000] : [])]
       .some(n => Math.abs(n - duration) <= Math.max(1,duration * 0.01))) continue;
-    const item = candidate(xhs ? v.masterUrl : v.playUrl || v.url,v.format);
+    const item = candidate(xhs ? v.masterUrl : v.playUrl || v.url,v.format,v.width,v.height);
     if (item) choices.push({item,codec:v.codec,pixels:(Number(v.width) || 0) * (Number(v.height) || 0)});
   }
   choices.sort((a,b) => Number(b.codec === 'h264') - Number(a.codec === 'h264') || b.pixels - a.pixels);

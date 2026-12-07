@@ -1,8 +1,8 @@
 import './link-formats.js';
 import {biliSource} from './bili-read.js';
 
-const {mediaURL,resourceFromLink,resourceSuffixes,fileFormats,kindLabels,dispositionFilename,canRemix,safeFileExtension,webpageType} = globalThis.shizhenLinks;
-export {mediaURL,resourceFromLink,resourceSuffixes,dispositionFilename,canRemix,webpageType,safeFileExtension};
+const {mediaURL,resourceFromLink,resourceSuffixes,fileFormats,kindLabels,dispositionFilename,canRemix,safeFileExtension,webpageType,pixelDimension,mediaQualityLabel} = globalThis.shizhenLinks;
+export {mediaURL,resourceFromLink,resourceSuffixes,dispositionFilename,canRemix,webpageType,safeFileExtension,mediaQualityLabel};
 
 export function normalizedItem(item) {
   if (typeof item?.kind !== 'string' || !Object.hasOwn(fileFormats, item.kind)) throw new Error('媒体类型无效。');
@@ -14,14 +14,22 @@ export function normalizedItem(item) {
       (safeFileExtension(format) && typeof item.sourceName === 'string' && item.sourceName.toLowerCase().endsWith('.'+format)))) {
     throw new Error('附件未提供有效的文件名。');
   }
-  const dimension = n => Number.isInteger(n) && n > 0 && n <= 65536 ? n : undefined;
+  const url = mediaURL(item.url);
+  const xOriginal = url.origin === 'https://pbs.twimg.com' && url.pathname.startsWith('/media/') &&
+    (url.searchParams.get('name') === 'orig' || url.pathname.endsWith(':orig'));
+  let sourceQuality;
+  if (item.kind === 'image') {
+    if (xOriginal || item.sourceQuality === 'original') sourceQuality = 'original';
+    else if (item.sourceQuality === 'candidate') sourceQuality = 'candidate';
+  }
   const source = item.biliSource && biliSource(item.biliSource);
   if (item.biliSource && !(item.kind === 'video' && item.audioUrl && source)) throw new Error('B 站投稿来源无效，请重新扫描。');
   return {
-    kind: item.kind, url: mediaURL(item.url).href,
+    kind: item.kind, url: url.href,
     format, label: String(item.label || kindLabels[item.kind]).slice(0, 160),
     sourceName: typeof item.sourceName === 'string' ? item.sourceName.slice(0,1024) : undefined,
-    width: dimension(item.width), height: dimension(item.height),
+    width: pixelDimension(item.width), height: pixelDimension(item.height),
+    ...(sourceQuality && {sourceQuality}),
     audioUrl: item.kind === 'video' && item.audioUrl ? mediaURL(item.audioUrl).href : undefined,
     ...(source && {biliSource:source}),
     thumbnail: item.thumbnail ? mediaURL(item.thumbnail).href : undefined

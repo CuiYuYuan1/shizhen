@@ -41,6 +41,15 @@ test('百度搜索只识别结果配图和所属播放器，入口共享同一�
   assert.equal(actual.logo,null);
   assert.equal(actual.visual,'cos-image');
   assert.deepEqual(actual.items.map(item=>item.url),[actual.photo.src,actual.cover.src,'https://www.baidu.com/second.svg']);
+  const responsive = await page.evaluate(async()=>{
+    const image = document.querySelector('#photo .cos-image-body');
+    image.removeAttribute('src');
+    image.srcset = '/responsive.svg 1.5x';
+    await image.decode();
+    return globalThis.shizhenBaiduSearch.targetFor(image);
+  });
+  assert.equal(responsive.src,'https://www.baidu.com/responsive.svg');
+  assert.equal(responsive.width,undefined);
   await page.evaluate(()=>history.replaceState(null,'','/'));
   assert.deepEqual(await page.evaluate(()=>globalThis.shizhenBaiduSearch.scan()),[]);
 });

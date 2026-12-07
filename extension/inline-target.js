@@ -17,6 +17,12 @@ globalThis.shizhenInlineTarget = function (video) {
   }
   if (video.matches('img,audio,a,embed,object,iframe')) {
     const target = video instanceof HTMLImageElement ? imageTarget(video) : attachmentTarget(video);
+    // Responsive images report density-corrected CSS pixels, even when currentSrc is the download.
+    if (target?.kind === 'image' && video instanceof HTMLImageElement && target.src === video.currentSrc &&
+        !video.srcset && !video.closest('picture')?.querySelector('source[srcset]')) {
+      target.width = video.naturalWidth;
+      target.height = video.naturalHeight;
+    }
     if (target && !target.postURL) target.postURL = inlineCardLink(video);
     if (target) target.title = tiebaCardTitle(video) || target.title;
     return target;
@@ -291,7 +297,7 @@ function imageTarget(image) {
     const attachment = photoLink?.origin === location.origin && photoLink.pathname.match(/^\/(?:\w+|i\/web)\/status(?:es)?\/(\d{1,22})\/photo\/([1-9]\d*)\/?$/i);
     // X wraps post galleries in a navigation region for the previous/next controls.
     if (navigation && !(attachment && image.closest('article[data-testid="tweet"] :is(nav,[role="navigation"]) [data-testid="ScrollSnap-List"]'))) return null;
-    return {kind:'image', pageURL:location.href, src:shown.href, postURL:attachment ? photoLink.href : '',
+    return {kind:'image', pageURL:location.href, src:shown.href, sourceQuality:'original', postURL:attachment ? photoLink.href : '',
       title:attachment ? 'X 帖子 ' + attachment[1] : 'X 图片',
       label:attachment ? '附件 ' + attachment[2] + ' · 帖子图片' : shown.pathname.split('/').pop().split(/[.:]/)[0] || '帖子图片'};
   }
@@ -303,8 +309,8 @@ function imageTarget(image) {
   if (Math.max(image.naturalWidth,image.width) < 120 || Math.max(image.naturalHeight,image.height) < 72) return null;
   const linked = url(link?.href);
   const imageExt = /\.(?:jpe?g|png|gif|webp|avif|bmp|tiff?|heic|heif)$/i;
-  let full = linked && imageExt.test(linked.pathname) ? linked :
-    url(image.dataset.original) || url(image.dataset.fullresSrc) || url(image.dataset.actualsrc);
+  const original = url(image.dataset.original) || url(image.dataset.fullresSrc);
+  let full = linked && imageExt.test(linked.pathname) ? linked : original || url(image.dataset.actualsrc);
   if (!full) {
     const sets = [...Array.from(image.closest('picture')?.querySelectorAll('source[srcset]') || [], s => s.srcset), image.srcset, image.getAttribute('data-srcset')];
     for (const set of sets) {
@@ -318,7 +324,10 @@ function imageTarget(image) {
       }
     }
   }
+  let sourceQuality;
+  if (full && full.href === original?.href) sourceQuality = 'original';
+  else if (full && full.href !== shown.href) sourceQuality = 'candidate';
   full ||= url(image.dataset.src) || shown;
-  return {kind:'image', pageURL:location.href, src:full.href, title:document.title.slice(0,200),
+  return {kind:'image', pageURL:location.href, src:full.href, sourceQuality, title:document.title.slice(0,200),
     label:(image.alt || full.pathname.split('/').pop()?.replace(/\.[a-z0-9]+$/i,'') || '图片').slice(0,100)};
 }
