@@ -30,7 +30,7 @@ function installFeedListener() {
       }
     });
     watch.observe(document,{subtree:true,childList:true,attributes:true,attributeFilter:[
-      'href','src','srcset','poster','content','data-src','data-srcset','data-original','data-fullres-src','data-actualsrc'
+      'href','src','srcset','poster','content','data-src','data-srcset','data-original','data-fullres-src','data-original-src','data-orig-file','data-large-file','data-zoom-image','data-actualsrc'
     ]});
     document.addEventListener('scrollend',changed,events);
     document.addEventListener('load',e => { if (e.target.localName === 'img') changed(); },events);

@@ -620,7 +620,7 @@
       for (const el of changedMedia) place(el);
     });
     changes.observe(root,{subtree:true,childList:true,characterData:true,attributes:true,
-      attributeFilter:['href','download','src','srcset','sizes','media','poster','data-original','data-fullres-src','data-actualsrc','data-src','data-srcset',
+      attributeFilter:['href','download','src','srcset','sizes','media','poster','data-original','data-fullres-src','data-original-src','data-orig-file','data-large-file','data-zoom-image','data-actualsrc','data-src','data-srcset',
         'type','data','title','aria-label','controls','hidden','style','class']});
     scope.addEventListener('abort',() => { roles.disconnect(); changes.disconnect(); },{once:true});
     discover(root);

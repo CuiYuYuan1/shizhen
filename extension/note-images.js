@@ -76,20 +76,34 @@ function readNoteImages(selection = null) {
   for (const i of indices) {
     const image = list?.[i], rendered = shown.get(i);
     if (list && (!image || typeof image !== 'object')) continue;
-    const variants = Array.isArray(image?.infoList) ? image.infoList.slice(0,16) : [];
-    const declared = [image?.url,image?.urlDefault,variants.find(v=>v?.imageScene === 'WB_DFT')?.url]
-      .map(imageURL).filter(Boolean);
-    const url = declared[0] || rendered?.url;
+    const variants = (Array.isArray(image?.infoList) ? image.infoList.slice(0,16) : [])
+      .map(v=>({url:imageURL(v?.url),scene:v?.imageScene,width:v?.width,height:v?.height})).filter(v=>v.url);
+    const preview = imageURL(image?.urlPre) || variants.find(v=>v.scene === 'WB_PRV')?.url;
+    const original = imageURL(image?.urlOriginal);
+    const declared = imageURL(image?.url);
+    const defaultURL = imageURL(image?.urlDefault) || variants.find(v=>v.scene === 'WB_DFT')?.url;
+    const measured = variants.filter(v=>v.scene !== 'WB_PRV' && Number.isInteger(v.width) && v.width > 0 && v.width <= 65536 &&
+      Number.isInteger(v.height) && v.height > 0 && v.height <= 65536).sort((a,b)=>b.width*b.height - a.width*a.height);
+    const isPreview = declared && (declared === preview || variants.some(v=>v.url === declared && v.scene === 'WB_PRV'));
+    const base = (!isPreview && declared) || defaultURL;
+    const largest = measured[0];
+    // A measured thumbnail must not displace an unsized default image.
+    const ranked = largest && (!base || measured.some(v=>v.url === base) ||
+      (largest.width === image?.width && largest.height === image?.height));
+    const url = original || (ranked && largest.url) || base || rendered?.url || declared || preview;
     if (!url) continue;
     if (selection) {
       const seen = imageURL(selection.src);
-      const known = [...declared,imageURL(image?.urlPre),...variants.map(v=>imageURL(v?.url))];
-      if (declared.length ? !known.some(v=>urlsMatch(v,seen)) : !urlsMatch(rendered?.url,seen)) continue;
+      const known = [original,declared,defaultURL,preview,...variants.map(v=>v.url)].filter(Boolean);
+      if (known.length ? !known.some(v=>urlsMatch(v,seen)) : !urlsMatch(rendered?.url,seen)) continue;
     }
-    const item = {kind:'image',url,format:'image',label:label(i)};
-    // The note also reports the original upload dimensions. Its web rendition can be smaller.
+    const item = {kind:'image',url,format:'image',label:label(i),thumbnail:urlsMatch(rendered?.url,url) ? rendered.url : preview};
+    // The note also reports the original upload dimensions. Only a matching rendition measures the download.
+    const size = measured.find(v=>v.url === url);
+    if (size) { item.width = size.width; item.height = size.height; }
     const img = rendered?.image;
-    if (rendered && rendered.url !== url) item.sourceQuality = 'candidate';
+    if (original && url === original) item.sourceQuality = 'original';
+    else if (rendered && rendered.url !== url) item.sourceQuality = 'candidate';
     if (img?.complete && img.currentSrc === url && img.naturalWidth > 0 && img.naturalHeight > 0 &&
         !img.srcset && !img.closest('picture')?.querySelector('source[srcset]')) {
       item.width = img.naturalWidth; item.height = img.naturalHeight;

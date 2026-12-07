@@ -11,11 +11,16 @@ const ids = ['1040g1a01234567890123456','1040g2a01234567890123457'];
 const files = ids.map(i=>'https://sns-webpic-qc.xhscdn.com/dated/'+i+'!web_default');
 const previews = ids.map(i=>'https://sns-webpic-qc.xhscdn.com/cache/'+i+'!web_preview');
 try {
-  const png = Buffer.from(await page.evaluate(()=>{
-    const image=document.createElement('canvas'); image.width=160; image.height=100;
+  const png = async(width,height)=>Buffer.from(await page.evaluate(([w,h])=>{
+    const image=document.createElement('canvas'); image.width=w; image.height=h;
     return image.toDataURL().split(',')[1];
-  }),'base64');
-  await page.route('https://sns-webpic-qc.xhscdn.com/**',request=>request.fulfill({contentType:'image/png',body:png}));
+  },[width,height]),'base64');
+  const [preview,original,largeFile]=await Promise.all([png(160,100),png(1280,960),png(1600,1200)]);
+  await page.route('https://sns-webpic-qc.xhscdn.com/**',route=>{
+    const query = new URL(route.request().url()).searchParams;
+    const body = query.has('quality') ? largeFile : query.has('token') ? original : preview;
+    return route.fulfill({contentType:'image/png',headers:{'Access-Control-Allow-Origin':'*'},body});
+  });
   const slide = (i,active=false)=>'<div class="swiper-slide '+(active?'swiper-slide-active':'')+'" data-swiper-slide-index="'+i+
     '"><div class="note-slider-img"><img src="'+previews[i]+'"></div></div>';
   await page.route(route,request=>request.fulfill({contentType:'text/html',body:'<main id="noteContainer"><h1 id="detail-title">旅行</h1>'+
@@ -35,13 +40,47 @@ try {
   assert.equal((await page.evaluate(t=>shizhenNoteImages.scan(t),first)).items[0].url,files[0]);
   assert.equal(await page.locator('.swiper-slide img').first().evaluate(el=>shizhenNoteImages.target(el)),null);
   assert.equal(await page.locator('aside img').evaluate(el=>shizhenNoteImages.target(el)),null);
+  const signed = files[0] + '?token=published%2Fsignature';
+  const full = files[1] + '?quality=largest&token=kept';
+  await page.evaluate(({id,files,previews,signed,full})=>{
+    const [one,two] = window.__INITIAL_STATE__.note.noteDetailMap[id].note.imageList;
+    one.url = previews[0];
+    one.urlPre = previews[0];
+    one.urlOriginal = signed;
+    two.url = previews[1];
+    two.urlPre = previews[1];
+    two.infoList.push({imageScene:'WB_DFT',url:files[1],width:720,height:540},
+      {imageScene:'WB_DFT',url:full,width:1600,height:1200},
+      {imageScene:'WB_DFT',url:'https://elsewhere.test/big',width:8000,height:6000});
+  },{id,files,previews,signed,full});
+  const large = await page.evaluate(()=>shizhenNoteImages.scan().items);
+  assert.deepEqual(large.map(i=>i.url),[signed,full]);
+  const sizes = await page.evaluate(items=>Promise.all(items.map(async item=>{
+    const response = await fetch(item.url);
+    const bitmap = await createImageBitmap(await response.blob());
+    const size = [bitmap.width,bitmap.height]; bitmap.close(); return size;
+  })),large);
+  assert.deepEqual(sizes,[[1280,960],[1600,1200]]);
+
+  assert.deepEqual(large.map(i=>i.thumbnail),previews);
+  assert.equal(large[0].sourceQuality,'original');
+  assert.deepEqual([large[1].width,large[1].height],[1600,1200]);
+  assert.equal((await page.evaluate(t=>shizhenNoteImages.scan(t),first)).items[0].url,signed);
+  await page.evaluate(({id,previews})=>{
+    const [one] = window.__INITIAL_STATE__.note.noteDetailMap[id].note.imageList;
+    delete one.urlOriginal;
+    one.url = previews[0];
+    one.infoList.push({url:previews[0]+'?crop=tiny',width:48,height:48});
+  },{id,previews});
+  assert.equal((await page.evaluate(t=>shizhenNoteImages.scan(t),first)).items[0].url,files[0]);
+
   await page.evaluate(()=>{
     document.querySelector('.swiper-slide-active').classList.remove('swiper-slide-active');
     document.querySelectorAll('.swiper-slide')[2].classList.add('swiper-slide-active');
   });
   const second = await page.locator('.swiper-slide-active img').evaluate(el=>shizhenNoteImages.target(el));
   assert.equal(second.noteImageIndex,1);
-  assert.equal((await page.evaluate(t=>shizhenNoteImages.scan(t),second)).items[0].url,files[1]);
+  assert.equal((await page.evaluate(t=>shizhenNoteImages.scan(t),second)).items[0].url,full);
   assert.equal(await page.evaluate(t=>shizhenNoteImages.scan({...t,noteImageIndex:0}),second),null);
   assert.equal(await page.evaluate(t=>shizhenNoteImages.scan({...t,src:'https://unrelated.example/pic'}),second),null);
   await page.addStyleTag({content:'.note-slider img { width:160px; height:96px }'});

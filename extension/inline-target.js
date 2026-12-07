@@ -256,7 +256,13 @@ function attachmentTarget(el) {
   if (!opaqueAudio && (!item || (audio && item.kind !== 'audio'))) return null;
   if (item?.kind === 'image' || item?.kind === 'video') {
     if (el.closest('nav,footer,[role="navigation"],[class~="logo" i],[class~="icon" i],[class*="avatar" i]')) return null;
-    if (anchor && item.kind === 'image' && [...el.querySelectorAll('img')].some(img=>imageTarget(img)?.src === src)) return null;
+    if (anchor && item.kind === 'image') {
+      const images = el.querySelectorAll('img');
+      if ([...images].some(img => {
+        const captured = imageTarget(img);
+        return captured && (captured.src === src || (!download && images.length === 1));
+      })) return null;
+    }
     if (anchor && item.kind === 'video' && [...el.querySelectorAll('video')].some(v=>(v.currentSrc || v.src) === src)) return null;
   }
   return {kind:item?.kind || 'audio', src, mime, name, download, attachment:true, label:item?.label || label || '音频',
@@ -284,16 +290,15 @@ function imageTarget(image) {
     return /^https?:$/.test(candidate.protocol) && !candidate.username && !candidate.password ? candidate : null;
   }
   const shown = url(image.currentSrc || image.src) || url(image.dataset.src);
-  if (!shown) return null;
-  const link = globalThis.shizhenInlineImageLink(image);
+
   const navigation = image.closest('nav,[role="navigation"]');
   const xSite = /^(?:(?:www|mobile)\.)?(?:x|twitter)\.com$/.test(location.hostname);
   if (xSite) {
-    if (shown.origin !== 'https://pbs.twimg.com' || !shown.pathname.startsWith('/media/')) return null;
+    if (shown?.origin !== 'https://pbs.twimg.com' || !shown.pathname.startsWith('/media/')) return null;
     if (!image.closest('article,[role="dialog"],[data-testid="tweetPhoto"],a[href*="/photo/"]')) return null;
     shown.pathname = shown.pathname.replace(/:(?:small|medium|large|orig|thumb|\d+x\d+)$/i,'');
     shown.searchParams.set('name','orig');
-    const photoLink = url(link?.href);
+    const photoLink = url(globalThis.shizhenInlineImageLink(image)?.href);
     const attachment = photoLink?.origin === location.origin && photoLink.pathname.match(/^\/(?:\w+|i\/web)\/status(?:es)?\/(\d{1,22})\/photo\/([1-9]\d*)\/?$/i);
     // X wraps post galleries in a navigation region for the previous/next controls.
     if (navigation && !(attachment && image.closest('article[data-testid="tweet"] :is(nav,[role="navigation"]) [data-testid="ScrollSnap-List"]'))) return null;
@@ -304,30 +309,13 @@ function imageTarget(image) {
   if (navigation) return null;
   if (!image.closest('article,main,[role="main"],figure,picture,.cooked,shreddit-post,[slot="post-media-container"],[role="dialog"]') && !communityFeedCard(image) &&
       !document.contentType.startsWith('image/')) return null;
-  if (/\/(?:avatars?|profile_images|emojis?|icons?|logos?)\//i.test(shown.pathname) ||
-      /\.(?:svgz?|ico)$/i.test(shown.pathname) || image.closest('header,[class~="logo" i],[class~="recommendations" i]')) return null;
+  const selected = globalThis.shizhenLinks.preferredImage(image);
+  if (!selected) return null;
+  const {url:full,sourceQuality} = selected;
+  const preview = shown || full;
+  if (/\/(?:avatars?|profile_images|emojis?|icons?|logos?)\//i.test(preview.pathname) ||
+      /\.(?:svgz?|ico)$/i.test(preview.pathname) || image.closest('header,[class~="logo" i],[class~="recommendations" i]')) return null;
   if (Math.max(image.naturalWidth,image.width) < 120 || Math.max(image.naturalHeight,image.height) < 72) return null;
-  const linked = url(link?.href);
-  const imageExt = /\.(?:jpe?g|png|gif|webp|avif|bmp|tiff?|heic|heif)$/i;
-  const original = url(image.dataset.original) || url(image.dataset.fullresSrc);
-  let full = linked && imageExt.test(linked.pathname) ? linked : original || url(image.dataset.actualsrc);
-  if (!full) {
-    const sets = [...Array.from(image.closest('picture')?.querySelectorAll('source[srcset]') || [], s => s.srcset), image.srcset, image.getAttribute('data-srcset')];
-    for (const set of sets) {
-      if (!set) continue;
-      const candidates = Array.from(set.matchAll(/(?:^|,\s*)(\S+?)\s+(\d+(?:\.\d+)?)(?:w|x)\s*(?=,|$)/g),
-        m => ({url:url(m[1]), weight:Number(m[2])})).filter(c => c.url);
-      // Preserve the displayed picture's art direction/format, even with multiple source sets.
-      if (candidates.some(c => c.url.href === shown.href)) {
-        full = candidates.sort((a,b) => b.weight - a.weight)[0].url;
-        break;
-      }
-    }
-  }
-  let sourceQuality;
-  if (full && full.href === original?.href) sourceQuality = 'original';
-  else if (full && full.href !== shown.href) sourceQuality = 'candidate';
-  full ||= url(image.dataset.src) || shown;
   return {kind:'image', pageURL:location.href, src:full.href, sourceQuality, title:document.title.slice(0,200),
     label:(image.alt || full.pathname.split('/').pop()?.replace(/\.[a-z0-9]+$/i,'') || '图片').slice(0,100)};
 }

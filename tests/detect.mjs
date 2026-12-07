@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { scanPage, getXMedia } from '../extension/detect.js';
@@ -7,6 +8,7 @@ const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const browser = await chromium.launch({ headless:true, executablePath:process.env.CHROME_BIN || undefined });
 const page = await browser.newPage();
+await page.addInitScript({path:fileURLToPath(new URL('../extension/link-formats.js',import.meta.url))});
 let html;
 await page.route('**/*', route => route.request().isNavigationRequest()
   ? route.fulfill({contentType:'text/html; charset=utf-8', body:route.request().frame() === page.mainFrame() ? html : '<html></html>'})
@@ -124,6 +126,20 @@ try {
     assert.equal(byName(name).width,undefined);
   }
   assert.equal(byName('dense').width,undefined);
+  const renditions = await scan('https://forum.test/selection','<article>'+
+    '<img alt="merged" src="/quality/thumb.png" srcset="/quality/thumb.png 200w" data-srcset="/quality/thumb.png 200w, /quality/large.png?sig=a,b%2Fc 1600w">'+
+    '<img alt="already large" src="/quality/full.png" data-srcset="/quality/tiny.png 96w, /quality/mid.png 160w">'+
+    '<a href="/quality/linked-thumb.png"><img alt="linked thumb" src="/quality/linked-thumb.png" data-actualsrc="/quality/detail.png"></a>'+
+    '<picture><source media="(max-width:1px)" srcset="/quality/other-crop.png 3x">'+
+    '<source srcset="/quality/current.png, /quality/dense-large.png 2x"><img alt="crop" src="/quality/fallback.png"></picture>'+
+    '<img alt="lower density" src="/quality/regular.png" srcset="/quality/half.png 0.5x">'+
+    '</article>');
+  const rendition = label => renditions.items.find(i=>i.label===label)?.url;
+  assert.equal(rendition('merged'),'https://forum.test/quality/large.png?sig=a,b%2Fc');
+  assert.equal(rendition('already large'),'https://forum.test/quality/full.png');
+  assert.equal(rendition('linked thumb'),'https://forum.test/quality/detail.png');
+  assert.equal(rendition('crop'),'https://forum.test/quality/dense-large.png');
+  assert.equal(rendition('lower density'),'https://forum.test/quality/regular.png');
   assert.equal(post.items[0].sourceQuality,'original');
   assert.equal(post.items[0].width,undefined);
   assert.equal(post.items[1].width,undefined);
@@ -156,6 +172,19 @@ try {
   assert.deepEqual((await scan('https://forum.test/posts/9',playlist+'<aside><video></video></aside>')).items,[]);
   assert.deepEqual((await scan('https://forum.test/posts/9',playlist.replace('"0"','"2"'))).items,[]);
   const hints = result => result.resources.map(r=>resourceFromLink(r.url,r)).filter(Boolean);
+  const linkedPhotos = await scan('https://forum.test/topic','<main><article>'+
+    '<a href="/medium.jpg"><img width="300" height="200" src="/small.jpg" data-original="/full.jpg"></a>'+
+    '<a download href="/explicit.jpg"><img width="300" height="200" src="/other.jpg" data-original="/other-full.jpg"></a>'+
+    '<a href="/independent.jpg">海报</a><a href="/manual.pdf"><img width="300" height="200" src="/manual-cover.jpg"></a></article></main>');
+  assert.deepEqual(linkedPhotos.items.map(i=>new URL(i.url).pathname),['/full.jpg','/other-full.jpg','/manual-cover.jpg']);
+  assert.deepEqual(hints(linkedPhotos).map(i=>new URL(i.url).pathname),['/explicit.jpg','/independent.jpg','/manual.pdf']);
+  await page.evaluate(()=>delete globalThis.shizhenLinks);
+  assert.deepEqual(await page.evaluate(scanPage,resourceSuffixes),{needsImageHelper:true});
+  await page.evaluate(()=>document.querySelector('article').innerHTML='<video><source src="/embedded.mp4" type="video/mp4"></video>');
+  await page.addScriptTag({content:'globalThis.testScanPage = '+scanPage.toString()});
+  const frameOnly=await page.evaluate(suffixes=>globalThis.testScanPage(suffixes,[location.href]),resourceSuffixes);
+  assert.deepEqual(frameOnly.items.map(i=>new URL(i.url).pathname),['/embedded.mp4']);
+
   const mkv = await scan('https://forum.test/t/3','<article><video><source src="/clip" type="video/x-matroska"></video><a href="/other.mkv">附件</a></article>');
   assert.equal(mkv.items[0].format,'mkv');
   assert.equal(hints(mkv)[0].format,'mkv');

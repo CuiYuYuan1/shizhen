@@ -12,14 +12,18 @@ export async function noteImages(page,documentTarget,selection = null) {
   const [{result} = {}] = await chrome.scripting.executeScript({target:documentTarget,world:'MAIN',
     func:globalThis.shizhenNoteImages.scan,args:[selection]});
   if (result?.sourceURL !== page.origin + page.pathname || !Array.isArray(result.items)) return null;
+  function noteImageURL(raw) {
+    if (typeof raw !== 'string' || !URL.canParse(raw)) return null;
+    const url = new URL(raw);
+    return url.protocol === 'https:' && !url.username && !url.password && !url.port &&
+      /(^|\.)(xhscdn|rednotecdn)\.com$/.test(url.hostname) ? url.href : null;
+  }
   const items = [];
   for (const item of result.items.slice(0,100)) {
-    if (item?.kind !== 'image' || !URL.canParse(item.url)) continue;
-    const url = new URL(item.url);
-    if (url.protocol !== 'https:' || url.username || url.password || url.port ||
-        !/(^|\.)(xhscdn|rednotecdn)\.com$/.test(url.hostname)) continue;
-    items.push(normalizedItem({kind:'image',format:'image',url:url.href,thumbnail:url.href,
-      label:item.label,width:item.width,height:item.height,sourceQuality:item.sourceQuality === 'candidate' ? 'candidate' : undefined}));
+    const url = noteImageURL(item?.url);
+    if (item?.kind !== 'image' || !url) continue;
+    items.push(normalizedItem({kind:'image',format:'image',url,thumbnail:noteImageURL(item.thumbnail) || undefined,
+      label:item.label,width:item.width,height:item.height,sourceQuality:item.sourceQuality}));
   }
   // The page address carries the xsec_token that 小红书 needs to reopen this note from 最近保存.
   return items.length ? {items,title:String(result.title || '').slice(0,200),sourceURL:page.href} : null;

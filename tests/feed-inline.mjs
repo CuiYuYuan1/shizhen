@@ -6,14 +6,21 @@ import {createRequire} from 'node:module';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {until} from './support/toolbar.mjs';
+import {evalPopup,until} from './support/toolbar.mjs';
 
 const {chromium} = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const dir = await mkdtemp(join(tmpdir(),'shizhen-feed-inline-'));
 const downloads = join(dir,'downloads');
 const pages = ['https://tieba.baidu.com/f?kw=sample','https://www.zhihu.com/','https://x.com/home'];
-const images = ['red','lime','blue'].map((color,i) => execFileSync('ffmpeg',['-nostdin','-v','error',
+const images = ['red','lime','blue','yellow'].map((color,i) => execFileSync('ffmpeg',['-nostdin','-v','error',
   '-f','lavfi','-i','color='+color+':s='+(180+i*40)+'x120','-frames:v','1','-f','image2pipe','-c:v','png','-']));
+const pngFiles={'/a.png':images[1],'/b.png':images[2],'/medium.png':images[1],'/full.png':images[2],'/second.png':images[3]};
+async function checkFile(filename,expected) {
+  const bytes=await readFile(filename);
+  const size=png=>[png.readUInt32BE(16),png.readUInt32BE(20)];
+  assert.deepEqual(size(bytes),size(expected),'saved PNG dimensions');
+  assert.ok(bytes.equals(expected),'saved PNG bytes must match the selected rendition');
+}
 function feed(host) {
   const x = host === 'x.com';
   const card = x ? '<article id="card" data-testid="tweet"><a href="/test/status/201"><time>Today</time></a><nav role="navigation"><div data-testid="ScrollSnap-SwipeableList"><div data-testid="ScrollSnap-List" role="tablist"><figure><a role="link" href="/test/status/201/photo/1"><div data-testid="tweetPhoto"><img src="https://pbs.twimg.com/media/a.png?name=small"></div></a></figure></div></div></nav></article>' :
@@ -26,6 +33,9 @@ function feed(host) {
     'const next=document.getElementById("next");const observer=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)){'+
     'next.insertAdjacentHTML("beforebegin",'+JSON.stringify(card)+');observer.disconnect()}});observer.observe(next);</script>';
 }
+const qualityPage = '<meta charset="utf-8"><title>多档图片</title><main><article>'+
+  '<figure id="first"><a href="/medium.png"><img src="/thumb.png" data-original="/full.png" alt="日出"></a></figure>'+
+  '<figure><img src="/thumb.png" srcset="/thumb.png 180w, /second.png 300w" sizes="150px" alt="日落"></figure></article></main>';
 let context,server;
 try {
   await mkdir(downloads);
@@ -36,9 +46,10 @@ try {
   server = createServer({key:await readFile(join(dir,'key.pem')),cert:await readFile(join(dir,'cert.pem'))},(req,res)=>{
     const path = new URL(req.url,'https://'+req.headers.host).pathname;
     if (path.endsWith('.png')) {
-      const image = path.endsWith('/a.png') ? images[1] : path.endsWith('/b.png') ? images[2] : images[0];
+      const image = pngFiles[path.replace('/media/','/')] || images[0];
       res.writeHead(200,{'Content-Type':'image/png','Access-Control-Allow-Origin':'*'}).end(image);
-    } else if (['/','/f','/home'].includes(path)) res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'}).end(feed(req.headers.host));
+    } else if (path === '/quality') res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'}).end(qualityPage);
+    else if (['/','/f','/home'].includes(path)) res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'}).end(feed(req.headers.host));
     else res.writeHead(404).end();
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -65,7 +76,7 @@ try {
     ++count;
     const entries=await worker.evaluate(()=>chrome.downloads.search({state:'complete',orderBy:['-startTime']}));
     assert.equal(entries.length,count);
-    assert.deepEqual(await readFile(entries[0].filename),expected);
+    await checkFile(entries[0].filename,expected);
   }
   for (const url of pages) {
     if (page.url()!==url) await page.goto(url);
@@ -94,6 +105,30 @@ try {
     await workbench.close();
     assert.equal(page.url(),url);
   }
+  // The displayed thumbnail, linked intermediate rendition and declared original differ.
+  await page.goto('https://www.zhihu.com/quality');
+  await page.locator('#first img').evaluate(img=>img.decode());
+  assert.equal(await page.locator('figure').nth(1).locator('img').evaluate(img=>new URL(img.currentSrc).pathname),'/thumb.png');
+  await checkSave(page.locator('#first'),images[2]);
+
+  await cdp.send('Extensions.triggerAction',{id,targetId:tab.targetId});
+  const popup=await until(async()=>(await cdp.send('Target.getTargets')).targetInfos.find(t=>t.url==='chrome-extension://'+id+'/popup.html'),'toolbar');
+  const {sessionId}=await cdp.send('Target.attachToTarget',{targetId:popup.targetId,flatten:false});
+  const read=expression=>evalPopup(cdp,sessionId,expression);
+  await until(()=>read("document.querySelector('#items .download .button-caption')?.textContent==='重新下载'"),'toolbar recognizes the inline original');
+  assert.deepEqual(await read("[...document.querySelectorAll('#items .label')].map(el=>el.textContent)"),['日出','日落']);
+  async function checkToolbarSave(action,expected) {
+    await read(action+'.click();true');
+    ++count;
+    const saved=await until(async()=>{
+      const items=await worker.evaluate(()=>chrome.downloads.search({state:'complete',orderBy:['-startTime']}));
+      return items.length===count && items[0];
+    },'toolbar download complete');
+    await checkFile(saved.filename,expected);
+  }
+  await checkToolbarSave("document.querySelector('#items .download')",images[2]);
+  await checkToolbarSave("document.querySelector('#download-all')",images[3]);
+  console.log('Original bytes verified from inline, toolbar and batch downloads of multi-rendition images.');
   console.log('Rolling feeds: appended cards appeared without a reload on Tieba, Zhihu and X. Recycled image slots saved the current original and opened the matching remix preview.');
 } finally {
   await context?.close();server?.closeAllConnections();

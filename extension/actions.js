@@ -77,7 +77,13 @@ export async function scanActiveTab(previousFeed) {
   if (!tab?.id) throw new Error('找不到当前标签页。');
   let injection;
   try {
-    [injection] = await chrome.scripting.executeScript({target:{tabId:tab.id}, func:scanPage, args:[resourceSuffixes]});
+    const inspect = target => chrome.scripting.executeScript({target,func:scanPage,args:[resourceSuffixes]});
+    [injection] = await inspect({tabId:tab.id});
+    if (injection?.result?.needsImageHelper) {
+      const target = {tabId:tab.id,documentIds:[injection.documentId]};
+      await chrome.scripting.executeScript({target,files:['link-formats.js']});
+      [injection] = await inspect(target);
+    }
   } catch {
     const direct = resourceFromLink(tab.url);
     if (direct) return clean({title:direct.label, items:[direct], sourceURL:new URL(tab.url).origin});

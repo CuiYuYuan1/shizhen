@@ -12,6 +12,7 @@ const quoted = '/source/status/311';
 const poster = 'https://pbs.twimg.com/amplify_video_thumb/5432/img/thumb.jpg';
 try {
   const page = await browser.newPage();
+  await page.addInitScript({path:fileURLToPath(new URL('../extension/link-formats.js',import.meta.url))});
   let body;
   await page.route('**/*', r => r.request().isNavigationRequest()
     ? r.fulfill({contentType:'text/html; charset=utf-8', body}) : r.abort());

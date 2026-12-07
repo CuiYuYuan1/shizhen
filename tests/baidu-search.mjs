@@ -24,6 +24,7 @@ test('百度搜索只识别结果配图和所属播放器，入口共享同一�
     return route.fulfill({contentType:'text/html',body:html});
   });
   await page.goto('https://www.baidu.com/s?wd=示例');
+  await page.addScriptTag({path:fileURLToPath(new URL('../extension/link-formats.js',import.meta.url))});
   await page.addScriptTag({path:fileURLToPath(new URL('../extension/baidu-search.js',import.meta.url))});
   const actual = await page.evaluate(()=>{
     const api = globalThis.shizhenBaiduSearch;
@@ -50,6 +51,18 @@ test('百度搜索只识别结果配图和所属播放器，入口共享同一�
   });
   assert.equal(responsive.src,'https://www.baidu.com/responsive.svg');
   assert.equal(responsive.width,undefined);
+  const full = 'https://img.example/published/full.png?signature=unchanged';
+  const chosen = await page.evaluate(full=>{
+    const image = document.querySelector('#photo .cos-image-body');
+    image.dataset.original = full;
+    return {button:shizhenBaiduSearch.targetFor(image),row:shizhenBaiduSearch.scan()[0]};
+  },full);
+  assert.equal(chosen.button.src,full);
+  assert.equal(chosen.row.url,full);
+  assert.equal(chosen.row.sourceQuality,'original');
+  assert.equal(chosen.row.thumbnail,responsive.src);
+  assert.equal(chosen.row.width,undefined);
+
   await page.evaluate(()=>history.replaceState(null,'','/'));
   assert.deepEqual(await page.evaluate(()=>globalThis.shizhenBaiduSearch.scan()),[]);
 });

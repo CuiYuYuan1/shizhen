@@ -43,11 +43,16 @@
         label:(heading + ' · 视频').slice(0,160),thumbnail:source(isImage ? el.currentSrc || el.src : video.poster)?.href};
     }
     if (!el.complete || !el.naturalWidth) return null;
-    const url = source(el.currentSrc || el.src);
+    const shown = source(el.currentSrc || el.src);
+    const preferred = globalThis.shizhenLinks.preferredImage(el);
+    const url = source(preferred?.url?.href) || shown;
     const box = visualFor(el).getBoundingClientRect();
-    if (!url || box.width < 72 || box.height < 56 || el.naturalWidth < 72 || el.naturalHeight < 56) return null;
+    if (!url || box.width < 72 || box.height < 56) return null;
+    const sameFile = shown?.href === url.href;
+    if (sameFile && (el.naturalWidth < 72 || el.naturalHeight < 56)) return null;
     return {...common,kind:'image',src:url.href,format:'image',label:(heading + ' · 配图').slice(0,160),
-      thumbnail:url.href,...(!el.srcset && !el.closest('picture')?.querySelector('source[srcset]') && {width:el.naturalWidth,height:el.naturalHeight})};
+      thumbnail:shown?.href,sourceQuality:preferred?.url.href === url.href ? preferred.sourceQuality : undefined,
+      ...(sameFile && !el.srcset && !el.closest('picture')?.querySelector('source[srcset]') && {width:el.naturalWidth,height:el.naturalHeight})};
   }
 
   function scan() {
@@ -56,8 +61,8 @@
     for (const el of document.querySelectorAll(cards + ' ' + picture + ',' + cards + ' video')) {
       const target = targetFor(el);
       if (!target || (items.has(target.src) && !target.thumbnail)) continue;
-      const {kind,src,format,label,thumbnail,width,height} = target;
-      items.set(src,{kind,url:src,format,label,thumbnail,width,height});
+      const {kind,src,format,label,thumbnail,width,height,sourceQuality} = target;
+      items.set(src,{kind,url:src,format,label,thumbnail,width,height,sourceQuality});
       if (items.size >= 80) break;
     }
     return [...items.values()];

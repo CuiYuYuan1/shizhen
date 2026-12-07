@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "拾帧 · 帖子媒体下载",
-  "version": "1.14.0",
+  "version": "1.14.1",
   "minimum_chrome_version": "122",
   "description": "保存网页图片、视频、音频和文档，用 ChatGPT、火山或 DeepSeek 分析素材并生成创作提示词。",
   "permissions": ["activeTab", "scripting", "downloads", "storage", "unlimitedStorage", "offscreen", "nativeMessaging"],

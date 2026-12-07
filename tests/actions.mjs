@@ -66,6 +66,20 @@ assert.throws(()=>normalizedItem({kind:'audio',format:'mp4',url:pdf}));
 pageUrl='https://example.org/report.pdf';
 chrome.scripting.executeScript=async()=>{throw new Error('PDF viewer blocks injection');};
 assert.equal((await scanActiveTab()).items[0].sourceName,'report.pdf');
+pageUrl='https://forum.example/gallery';
+let helperLoaded=false;
+chrome.scripting.executeScript=async({target,files})=>{
+  if (!target.documentIds) return [{documentId:'gallery',result:{needsImageHelper:true}}];
+  assert.deepEqual(target,{tabId:42,documentIds:['gallery']});
+  if (files) {
+    assert.deepEqual(files,['link-formats.js']);
+    helperLoaded=true;
+    return [];
+  }
+  assert.ok(helperLoaded);
+  return [{documentId:'gallery',result:{pageUrl,items:[{kind:'image',url:pageUrl+'/full.jpg',format:'jpeg'}]}}];
+};
+assert.equal((await scanActiveTab()).items[0].url,pageUrl+'/full.jpg');
 const endpoint='https://files.example/download/8';
 let headRequests=0;
 let headers={'Content-Type':'application/octet-stream','Content-Disposition':"attachment; filename=fallback.xls; filename*=UTF-8'zh'%E6%9C%88%E6%8A%A5.xlsx"};
