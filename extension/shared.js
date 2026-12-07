@@ -1,8 +1,8 @@
 import './link-formats.js';
 import {biliSource} from './bili-read.js';
 
-const {mediaURL,resourceFromLink,resourceSuffixes,fileFormats,kindLabels,dispositionFilename,canRemix,safeFileExtension,webpageType,pixelDimension,mediaQualityLabel} = globalThis.shizhenLinks;
-export {mediaURL,resourceFromLink,resourceSuffixes,dispositionFilename,canRemix,webpageType,safeFileExtension,mediaQualityLabel};
+const {storeExcluded,mediaURL,resourceFromLink,resourceSuffixes,fileFormats,kindLabels,dispositionFilename,canRemix,safeFileExtension,webpageType,pixelDimension,mediaQualityLabel} = globalThis.shizhenLinks;
+export {storeExcluded,mediaURL,resourceFromLink,resourceSuffixes,dispositionFilename,canRemix,webpageType,safeFileExtension,mediaQualityLabel};
 
 export function normalizedItem(item) {
   if (typeof item?.kind !== 'string' || !Object.hasOwn(fileFormats, item.kind)) throw new Error('媒体类型无效。');

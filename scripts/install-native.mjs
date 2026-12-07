@@ -3,11 +3,11 @@
 //   node scripts/install-native.mjs --chatgpt        only the ChatGPT sign-in connector
 //   node scripts/install-native.mjs --publisher      only the saved-file connector
 //   node scripts/install-native.mjs --extension-id <ID> | --extension-dir <folder loaded in Chrome>
-//   node scripts/install-native.mjs --uninstall
+//   node scripts/install-native.mjs --check | --uninstall
 import {createHash} from 'node:crypto';
 import {execFile} from 'node:child_process';
-import {realpathSync} from 'node:fs';
-import {chmod, mkdir, readFile, rename, rm, writeFile} from 'node:fs/promises';
+import {constants,realpathSync} from 'node:fs';
+import {access, chmod, mkdir, readFile, rename, rm, writeFile} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import {dirname, join, resolve, win32} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
@@ -161,23 +161,62 @@ async function checkNode(node) {
 async function main() {
   const {values} = parseArgs({options:{
     'extension-id':{type:'string'}, 'extension-dir':{type:'string'}, node:{type:'string'},
-    chatgpt:{type:'boolean'}, publisher:{type:'boolean'}, uninstall:{type:'boolean'}, force:{type:'boolean'}, help:{type:'boolean'}
+    chatgpt:{type:'boolean'}, publisher:{type:'boolean'}, check:{type:'boolean'}, uninstall:{type:'boolean'}, force:{type:'boolean'}, help:{type:'boolean'}
   }});
   if (values.help) {
     console.log(usage());
     return;
   }
+  if (values.check && values.uninstall) throw new Error('--check 与 --uninstall 请选择一个。');
+  if (values['extension-id'] && values['extension-dir']) throw new Error('--extension-id 与 --extension-dir 请选择一个。');
   const platform = process.platform;
   const only = Object.keys(connectors).filter(key => values[key]);
   const selected = only.length ? only : Object.keys(connectors);
   const folder = values['extension-dir'] || join(repository, 'extension');
+  if (!values['extension-id']) {
+    let manifest;
+    try { manifest = JSON.parse(await readFile(join(folder,'manifest.json'),'utf8')); } catch { /* Report the actionable instruction below. */ }
+    if (manifest?.background?.service_worker !== 'inline-worker.js') {
+      throw new Error('此目录不是拾帧的扩展目录。请在 chrome://extensions 复制拾帧的 ID，再加 --extension-id ID；解压安装也可用 --extension-dir 指向含 manifest.json 的文件夹。');
+    }
+  }
   const extensionId = values['extension-id'] || extensionIdFromPath(chromeFolderPath(folder, platform), platform);
   const nodePath = values.node || process.execPath;
   if (!values.uninstall) await checkNode(nodePath);
   const node = platform === 'win32' ? await windowsNode(nodePath) : nodePath;
   const entries = plan({platform, node, extensionId, only:selected});
 
+  if (values.check) {
+    const problems = [];
+    for (const entry of entries) {
+      try {
+        const manifest = JSON.parse(await readFile(entry.manifest,'utf8'));
+        if (manifest.name !== entry.name || manifest.type !== 'stdio' || manifest.allowed_origins?.length !== 1 ||
+            manifest.allowed_origins[0] !== entry.origin) throw new Error('登记的扩展 ID 或清单与本次选择不符');
+        if (await currentPath(entry,platform) !== entry.launcher) throw new Error('Chrome 登记的启动文件与安装位置不符');
+        for (const file of entry.files.filter(file => file.path !== entry.manifest)) {
+          if (await readFile(file.path,'utf8') !== file.data) throw new Error('启动文件与当前连接器目录或 Node.js 路径不符');
+        }
+        await access(join(repository,'native',entry.script));
+        if (platform === 'darwin') await access(entry.launcher,constants.X_OK);
+        console.log('已核对 ' + entry.name);
+      } catch (error) {
+        problems.push(entry.name + '：' + (error.code === 'ENOENT' ? '缺少注册清单、启动文件或连接器源码' : error.message));
+      }
+    }
+    if (problems.length) throw new Error(problems.join('\n') + '\n核对 chrome://extensions 中拾帧的 ID，再运行安装命令。');
+    console.log('允许的扩展 ID：' + extensionId);
+    return;
+  }
+
   if (values.uninstall) {
+    for (const entry of entries) {
+      const path = await currentPath(entry, platform);
+      if (!path || values.force) continue;
+      if (path !== entry.launcher || !(JSON.parse(await readFile(entry.manifest,'utf8')).allowed_origins || []).includes(entry.origin)) {
+        throw new Error(entry.name + ' 当前关联其他安装。请核对扩展 ID。');
+      }
+    }
     for (const entry of entries) {
       for (const file of entry.files) {
         await rm(file.path, {force:true}).catch(error => { throw locked(error) ? new Error(lockedMessage, {cause:error}) : error; });
@@ -204,7 +243,8 @@ async function main() {
 
 function usage() {
   return ['用法：node scripts/install-native.mjs [--chatgpt] [--publisher] [--extension-id ID | --extension-dir 目录]',
-    '                 [--node Node.js 路径] [--force] [--uninstall]',
+    '                 [--node Node.js 路径] [--force] [--check | --uninstall]',
+    '--check 只核对登记的 ID、连接器文件与 Node 路径。',
     '默认为当前源码的 extension 目录注册两个本机连接器。'].join('\n');
 }
 
