@@ -5,7 +5,7 @@
 普通下载和 API Key 模式可直接在浏览器使用。网页版 ChatGPT 套餐登录，以及从「最近保存」自动读取本机原件，需要连接器。支持 macOS 和 Windows 的 Google Chrome。
 
 1. 安装 [Node.js 24 或更新版本](https://nodejs.org/en/download)。在终端运行 `node --version` 确认版本。
-2. 如果发行页没有独立连接器包（如 v1.14.1），下载对应版本的 Source code 并解压，在源码根目录执行安装命令；旧版本没有下文的 `--check`。提供独立包的版本可以从对应的发行页下载 `shizhen-connectors-版本号.zip`，解压到以后也会保留的文件夹。在该文件夹打开终端。使用源码安装时，也可以在项目根目录打开终端。[GitHub Releases](https://github.com/CuiYuYuan1/shizhen/releases)
+2. 使用 v1.14.2 时，请下载[同版本完整源码 ZIP](https://github.com/CuiYuYuan1/shizhen/archive/refs/tags/v1.14.2.zip)。该版首次发布的独立连接器包缺少启动文件，安装检查通过后仍会断开。解压到准备长期保留的目录，在包含 `scripts/` 的根目录打开终端。v1.14.1 也使用对应的源码包，其安装器没有 `--check`。其他版本请按发行说明选择对应的连接器包。[GitHub Releases](https://github.com/CuiYuYuan1/shizhen/releases)
 3. 在 `chrome://extensions` 开启「开发者模式」，找到「拾帧」，复制 32 个小写字母的 ID。将下面的 `YOUR_EXTENSION_ID` 换成这个值。命令仅在当前系统用户下注册，无需管理员权限或 npm 安装。
 
 ```sh

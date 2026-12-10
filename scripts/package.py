@@ -33,7 +33,10 @@ archive = dist / f"{prefix}-{version}.zip"
 entries = {"LICENSE": ROOT / "LICENSE"}
 if args.connectors:
     entries.update({"README.md": ROOT / "docs/native-connector.md", "README.en.md": ROOT / "docs/native-connector.en.md",
+                    "package.json": ROOT / "package.json",
                     "scripts/install-native.mjs": ROOT / "scripts/install-native.mjs"})
+    for name in ("remix-instructions.js", "publish-kinds.js", "remix-file-type.js", "link-formats.js"):
+        entries[f"extension/{name}"] = EXT / name
     for path in (ROOT / "native").glob("*.mjs"):
         entries[path.relative_to(ROOT).as_posix()] = path
 else:

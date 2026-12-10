@@ -3,7 +3,7 @@
 Use the connector for ChatGPT account sign-in or to reopen a file from Shizhen's Recent saves list. Standard downloads and API-key analysis work in Chrome on their own. The connector supports Google Chrome on macOS and Windows.
 
 1. Install [Node.js 24 or later](https://nodejs.org/en/download) and check the version with `node --version`.
-2. For older releases such as v1.14.1, download the corresponding source archive and run the installer from its root. The old installer does not include the `--check` option. When the release includes a standalone connector, download `shizhen-connectors-VERSION.zip` for your extension version from [GitHub Releases](https://github.com/CuiYuYuan1/shizhen/releases). Extract it into a folder you plan to keep and open a terminal there. A source checkout also works.
+2. For v1.14.2, download the [matching source ZIP](https://github.com/CuiYuYuan1/shizhen/archive/refs/tags/v1.14.2.zip). The original standalone connector ZIP for this release is missing runtime files, so its registration check can pass even though the hosts exit at startup. Extract the source into a folder you plan to keep and open a terminal in the directory containing `scripts/`. For v1.14.1, use its source archive too. Its installer predates `--check`. For other versions, use the package listed in the [release notes](https://github.com/CuiYuYuan1/shizhen/releases).
 3. Open `chrome://extensions`, enable Developer mode, and copy Shizhen's 32-letter extension ID. Replace `YOUR_EXTENSION_ID` in both commands.
 
 ```sh
